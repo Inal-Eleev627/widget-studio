@@ -15,6 +15,12 @@ add_custom_command(
 )
 
 add_executable(windows_graphics_smoke graphics_smoke.cpp "${shader}")
+if(CMAKE_GENERATOR MATCHES "Visual Studio")
+    set_source_files_properties(coverage.hlsl PROPERTIES HEADER_FILE_ONLY TRUE)
+    target_sources(windows_graphics_smoke PRIVATE coverage.hlsl)
+    source_group("Шейдеры" FILES coverage.hlsl)
+    source_group("Шейдеры\\Сгенерированные" FILES "${shader}")
+endif()
 studio_target(windows_graphics_smoke)
 target_compile_definitions(windows_graphics_smoke PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_include_directories(windows_graphics_smoke PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

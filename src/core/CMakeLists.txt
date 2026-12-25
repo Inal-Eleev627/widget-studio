@@ -1,4 +1,4 @@
-add_library(studio_core STATIC spaces.cpp)
+add_library(studio_core STATIC spaces.cpp spaces.hpp)
 target_include_directories(studio_core PUBLIC ..)
 target_compile_definitions(studio_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(studio_core PUBLIC shell32 user32 ole32)
