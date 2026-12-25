@@ -12,6 +12,11 @@ int main() {
     using namespace studio;
     Space water;
     water.items.resize(9);
+    Frame shape{800,1.f};
+    water.open_shape.radii.fill(.5f);
+    set_diameters(shape,290,768,&water);
+    expect(!inside(shape,{605,400}) && inside(shape,{580,400}),"custom outline hit test");
+    expect(item_at(water,shape,{307,326})==0,"icons fit the drawn outline");
     Frame f{800};
     set_diameters(f,600,300);
     expect(inside(f,{665,400}),"independent large closed size");

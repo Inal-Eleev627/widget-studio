@@ -59,6 +59,11 @@ int wmain(int argc, wchar_t** argv) {
         MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_POSTMESSAGE);
     }
     const auto resolved = sample();
+    real.open_shape.radii.fill(.5f);
+    studio::set_diameters(open,144,400,&real);
+    const auto custom=sample();
+    const int alpha=(210*420+360)*4+3;
+    if(custom.empty() || !resolved.at(alpha) || custom.at(alpha)) return 10;
     DestroyWindow(recipient);
     if (pending.empty() || resolved.empty() || pending == resolved)
         return 6;

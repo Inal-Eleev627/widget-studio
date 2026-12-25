@@ -219,7 +219,7 @@ void Widget::place() {
 void Widget::render() {
     frame.notify = window;
     frame.progress = static_cast<float>(motion.progress());
-    studio::set_diameters(frame,static_cast<float>(closed_px),static_cast<float>(open_px));
+    studio::set_diameters(frame,static_cast<float>(closed_px),static_cast<float>(open_px),&space);
     frame.ripple = ripple;
     if (composed) {
         if (app.renderer.present(window, space, frame)) {

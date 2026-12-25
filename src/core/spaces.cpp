@@ -209,6 +209,8 @@ Spaces load_spaces(const std::filesystem::path& input) {
                 number(path,group,L"size",previous);
                 space.expanded_size=MulDiv(previous,95,35);
             }
+            space.closed_shape = Shape::decode(read(path, group, L"closedShape"));
+            space.open_shape = Shape::decode(read(path, group, L"openShape"));
             space.id = read(path, group, L"id");
             if (space.id.empty())
                 space.id = L"legacy-" + std::to_wstring(i);
@@ -273,6 +275,8 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
             ok = write_text(temporary, group, L"id", s.id) && write_text(temporary, group, L"name", s.name) &&
                  write_number(temporary, group, L"x", s.x) && write_number(temporary, group, L"y", s.y) &&
                  write_number(temporary, group, L"size", s.size) &&
+                 write_text(temporary, group, L"closedShape", s.closed_shape.encode()) &&
+                 write_text(temporary, group, L"openShape", s.open_shape.encode()) &&
                  write_number(temporary, group, L"expandedSize", s.expanded_size) &&
                  write_number(temporary, group, L"waterRGB", s.custom_rgb) &&
                  write_number(temporary, group, L"tint", s.tint) &&

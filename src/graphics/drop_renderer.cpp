@@ -56,6 +56,7 @@ struct Blob {
 struct Params {
     Vec4 state, pointer, accent, mapping, geometry;
     Blob lights[9];
+    std::array<float,128> contour;
 };
 struct Pose {
     float x, y, scale, opacity, angle;
@@ -443,7 +444,8 @@ struct Renderer::Impl {
         Params values{};
         const float u = f.progress, m = 800.f / side;
         values.state = {water::spread(u), u, (s.transparency - 65) / 65.f, s.blur / 18.f};
-        values.geometry={f.zoom,0,0,0};
+        values.geometry={f.zoom,f.custom?1.f:0.f,0,0};
+        if(f.custom) values.contour=f.contour;
         values.pointer = {(f.hover.x * m - 400)/f.zoom, (f.hover.y * m - 400)/f.zoom, s.ripple ? f.ripple : 1, m/f.zoom};
         constexpr Vec4 tints[] = {{0, 0, 0, 1},
                                   {.115f, .01f, .13f, 1},
@@ -544,7 +546,7 @@ struct Renderer::Impl {
         POINT outline[128]{};
         for (int i = 0; i < 128; ++i) {
             const float a = i * (std::numbers::pi_v<float> / 64.f);
-            const float r = std::lerp(water::rest[i], water::open[i], spread) * f.zoom * side / 800.f + 1;
+            const float r = studio::radius(f,i) * f.zoom * side / 800.f + 1;
             outline[i] = {std::lround(side * .5f + std::cos(a) * r),
                           std::lround(side * .5f + std::sin(a) * r)};
         }

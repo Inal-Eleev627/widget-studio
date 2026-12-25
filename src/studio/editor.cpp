@@ -1,5 +1,6 @@
 #include "core/spaces.hpp"
 #include "resize_cache.hpp"
+#include "shape_pad.hpp"
 #include "core/diameters.hpp"
 #include "core/folder_drop.hpp"
 #include "graphics/drop_renderer.hpp"
@@ -40,6 +41,8 @@ enum Action {
     Simulate,
     TabView,
     TabMotion,
+    TabShape,
+    ResetShape,
     Ripple,
     Size,
     OpenSize,
@@ -255,6 +258,9 @@ struct Editor {
         g.FillEllipse(&b, thumb - 10, cy - 10, 20.f, 20.f);
         hit({1260, cy - 18, 396, 36}, id);
     }
+    studio::ShapePad pad;
+    bool edit_open = true;
+    studio::Shape& outline() { return edit_open ? model.current().open_shape : model.current().closed_shape; }
     bool simulating = false;
     POINT preview_hover{-1, -1};
     studio::Frame preview_frame() const {
@@ -268,7 +274,7 @@ struct Editor {
 
         f.side = std::max(1, static_cast<int>(fit));
         f.progress = static_cast<float>(preview.progress());
-        studio::set_diameters(f, c * factor, o * factor);
+        studio::set_diameters(f, c * factor, o * factor, &s);
         if (model.expanded && preview.needs_frame()) {
             f.hover = simulating ? preview_hover : POINT{f.side / 2, f.side / 2};
             f.ripple = std::min(1.f, f.progress * 1.35f);
@@ -430,17 +436,17 @@ struct Editor {
         }
         draw_preview(g);
         text(g, L"Капля", {1268, 67, 360, 51}, 32, ink, true);
-        const wchar_t* tabs[]{L"Вид", L"Движение"};
-        for (int i = 0; i <= TabMotion - TabView; ++i) {
-            RectF r(1267 + static_cast<float>(i) * 120, 126, 120, 47);
-            text(g, tabs[i], r, 21, ink, false, StringAlignmentCenter);
+        const wchar_t* tabs[]{L"Вид", L"Движение", L"Форма"};
+        for (int i = 0; i <= TabShape - TabView; ++i) {
+            RectF r(1266 + static_cast<float>(i) * 96, 126, 96, 47);
+            text(g, tabs[i], r, 17, ink, false, StringAlignmentCenter);
             hit(r, TabView + i);
         }
         Pen rule(color(0x303641), 1);
         g.DrawLine(&rule, 1268.f, 174.f, 1647.f, 174.f);
         Pen chosen(blue, 4);
-        g.DrawLine(&chosen, 1268.f + static_cast<float>(model.tab) * 120, 170.f,
-                   1344.f + static_cast<float>(model.tab) * 120, 170.f);
+        g.DrawLine(&chosen, 1276.f + static_cast<float>(model.tab) * 96, 170.f,
+                   1352.f + static_cast<float>(model.tab) * 96, 170.f);
         auto& s = model.current();
         if (model.tab == 0) {
             text(g, L"Оттенок воды", {1270, 194, 350, 34}, 21);
@@ -470,13 +476,22 @@ struct Editor {
             SolidBrush b(ink);
             g.FillEllipse(&b, s.ripple ? 1622.f : 1592.f, 705.f, 20.f, 20.f);
             hit({1580, 690, 74, 50}, Ripple);
-        } else {
+        } else if (model.tab == TabMotion - TabView) {
             text(g, L"Движение воды", {1270, 199, 377, 35}, 23, ink, true);
             slider(g, 270, L"Длительность", std::to_wstring(s.duration) + L" мс", Duration,
                    static_cast<float>(s.duration - 300) / 1300);
             text(g, L"Наведение раскрывает пространство.", {1270, 377, 377, 35}, 18, muted);
             text(g, L"Уход курсора собирает каплю.", {1270, 414, 377, 35}, 18, muted);
             text(g, L"В покое анимация не расходует CPU.", {1270, 451, 377, 35}, 17, muted);
+        } else {
+            button(g, {1270, 196, 182, 50}, L"В покое", Closed, !edit_open);
+            button(g, {1465, 196, 182, 50}, L"Раскрыто", Expanded, edit_open);
+            if (model.tab == TabShape - TabView) {
+                text(g, L"Нарисуйте контур мышью", {1270, 269, 377, 33}, 20, ink, true);
+                pad.paint(g, outline(), {1270, 321, 377, 377});
+                text(g, L"Линия замкнётся автоматически.", {1270, 710, 377, 30}, 17, muted);
+                button(g, {1270, 756, 377, 49}, L"Вернуть форму капли", ResetShape);
+            }
         }
         if (!status.empty())
             text(g, status, {1270, 825, 377, 20}, 13, muted);
@@ -690,7 +705,10 @@ struct Editor {
             model.current().custom_rgb = -1;
             model.current().tint = 0;
             model.dirty = true;
-        } else if (id >= TabView && id <= TabMotion) {
+        } else if (id == ResetShape) {
+            outline() = {};
+            model.dirty = true;
+        } else if (id >= TabView && id <= TabShape) {
             model.tab = id - TabView;
             status.clear();
         } else
@@ -736,6 +754,8 @@ struct Editor {
             case Expanded:
             case Simulate:
                 simulating = id == Simulate;
+                if (!simulating)
+                    edit_open = id == Expanded;
                 transition(id == Expanded);
                 break;
             case Ripple:
@@ -863,6 +883,11 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         SetFocus(window);
         const float x = static_cast<float>(GET_X_LPARAM(lp)) / e->sx,
                     y = static_cast<float>(GET_Y_LPARAM(lp)) / e->sy;
+        if (!e->model.spaces.empty() && e->model.tab == TabShape - TabView && e->pad.begin(x, y)) {
+            SetCapture(window);
+            e->invalidate();
+            return 0;
+        }
         const int id = e->action_at(x, y);
         if (id == Size || id == OpenSize || id == Opacity || id == Blur || id == Duration) {
             e->dragging = id;
@@ -876,6 +901,11 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         e->hover_preview({-1, -1});
         return 0;
     case WM_MOUSEMOVE:
+        if (e->pad.drawing()) {
+            e->pad.move(GET_X_LPARAM(lp) / e->sx, GET_Y_LPARAM(lp) / e->sy);
+            e->invalidate();
+            return 0;
+        }
         if (e->simulating) {
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
             TrackMouseEvent(&track);
@@ -885,12 +915,20 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             e->set_slider(e->dragging, static_cast<float>(GET_X_LPARAM(lp)) / e->sx);
         return 0;
     case WM_LBUTTONUP:
+        if (e->pad.drawing()) {
+            e->pad.move(GET_X_LPARAM(lp) / e->sx, GET_Y_LPARAM(lp) / e->sy);
+            if (e->pad.finish(e->outline()))
+                e->model.dirty = true;
+            ReleaseCapture();
+            e->invalidate();
+        }
         if (e->dragging) {
             e->dragging = 0;
             ReleaseCapture();
         }
         return 0;
     case WM_CAPTURECHANGED:
+        e->pad.cancel();
         e->dragging = 0;
         return 0;
     case WM_MOUSEWHEEL: {
@@ -1056,6 +1094,20 @@ bool tests(Editor& e) {
     if (e.model.current().size != closed || e.model.current().expanded_size == closed)
         return false;
     const auto files = e.model.current().items;
+    e.action(TabShape);
+    Bitmap padImage(1672, 941);
+    Graphics pg(&padImage);
+    e.pad.paint(pg, e.outline(), {1270, 321, 377, 377});
+    if (!e.pad.begin(1320, 382))
+        return false;
+    e.pad.move(1570, 390);
+    e.pad.move(1460, 630);
+    if (!e.pad.finish(e.outline()) || !e.model.current().open_shape.custom() ||
+        e.model.current().closed_shape.custom())
+        return false;
+    e.action(ResetShape);
+    if (e.outline().custom())
+        return false;
     e.action(TabMotion);
     if (e.model.current().items != files || e.model.tab != TabMotion - TabView)
         return false;

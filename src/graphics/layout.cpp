@@ -26,11 +26,24 @@ Slot slot(int count, int index) {
 } // namespace studio::water
 
 namespace studio {
-void set_diameters(Frame& f,float closed,float opened) {
-    const float t=water::spread(f.progress);
-    const float diameter=std::lerp(closed,opened,t);
-    f.zoom=diameter*800.f/(f.side*std::lerp(290.34f,768.f,t));
-    f.content_zoom=f.zoom;
+void set_diameters(Frame& f, float closed, float opened, const Space* space) {
+    const float t = water::spread(f.progress);
+    const float diameter = std::lerp(closed, opened, t);
+    f.zoom = diameter * 800.f / (f.side * std::lerp(290.34f, 768.f, t));
+    f.content_zoom = f.zoom;
+    const bool a = space && space->closed_shape.custom(), b = space && space->open_shape.custom();
+    f.custom = (a && t < 1) || (b && t > 0);
+    if (!f.custom)
+        return;
+    if (b)
+        f.content_zoom *= *std::min_element(space->open_shape.radii.begin(), space->open_shape.radii.end());
+    for (size_t i = 0; i < f.contour.size(); ++i)
+        f.contour[i] = std::lerp(a ? 145.17f * space->closed_shape.radii[i] : water::rest[i],
+                                 b ? 384.f * space->open_shape.radii[i] : water::open[i], t);
+}
+float radius(const Frame& f, int index) {
+    const auto i = index & 127;
+    return f.custom ? f.contour[i] : std::lerp(water::rest[i], water::open[i], water::spread(f.progress));
 }
 bool inside(const Frame& f, POINT p) {
     if (f.side <= 0)
@@ -38,11 +51,8 @@ bool inside(const Frame& f, POINT p) {
     const float x = p.x * 800.f / f.side - 400, y = p.y * 800.f / f.side - 400;
     float angle = std::atan2(y, x) * (64.f / std::numbers::pi_v<float>)+128;
     int lo = static_cast<int>(angle);
-    auto radius = [&](int i) {
-        return std::lerp(water::rest[i % 128], water::open[i % 128], water::spread(f.progress));
-    };
-    const float r = std::lerp(radius(lo), radius(lo + 1), angle - lo);
-    return x * x + y * y <= r * r*f.zoom*f.zoom;
+    const float r = std::lerp(radius(f, lo), radius(f, lo + 1), angle - lo);
+    return x * x + y * y <= r * r * f.zoom * f.zoom;
 }
 
 int item_at(const Space& s, const Frame& f, POINT p) {
@@ -51,8 +61,8 @@ int item_at(const Space& s, const Frame& f, POINT p) {
     const int n = static_cast<int>(s.items.size());
     for (int i = 0; i < n; ++i) {
         const auto [x, y, k] = water::slot(n, i);
-        const float dx = (p.x * 800.f / f.side-400)/f.content_zoom+400-x;
-        const float dy = (p.y * 800.f / f.side-400)/f.content_zoom+400-y;
+        const float dx = (p.x * 800.f / f.side - 400) / f.content_zoom + 400 - x;
+        const float dy = (p.y * 800.f / f.side - 400) / f.content_zoom + 400 - y;
         if (std::abs(dx) < 83 * k && dy >= -54 * k && dy <= 98 * k)
             return i;
     }

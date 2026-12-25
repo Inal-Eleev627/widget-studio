@@ -6,7 +6,7 @@
 - [x] 1.4 Remove content editing
 - [x] 1.5 Stage edits and indicate status
 - [x] 1.6 Simulate pointer transitions
-- [ ] 1.7 Draw separate outlines
+- [x] 1.7 Draw separate outlines
 - [ ] 1.8 Drag from collapsed handle
 - [ ] 1.9 Style and position titles
 - [ ] 1.10 Adapt growth to screen edges

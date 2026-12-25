@@ -7,6 +7,7 @@ cbuffer Params : register(b0) {
     float4 wallpaper; // UV origin, extent
     float4 geometry; // optical scale about the canvas center
     Pigment lights[9];
+    float4 contour[32];
 };
 Texture2D<float4> optics : register(t0);
 Texture2D<float4> scene : register(t1);
@@ -36,6 +37,11 @@ float4 psMain(Vertex v) : SV_Target {
     float t = state.x;
     float angle = atan2(p.y,p.x+.00001)*20.37183272;
     float radius = lerp(lookup(angle,0).w,lookup(angle,48).w,t);
+    [branch] if (geometry.y > 0) {
+        float a = angle + 128;
+        uint lo = (uint)floor(a) & 127, hi = (lo + 1) & 127;
+        radius = lerp(contour[lo >> 2][lo & 3], contour[hi >> 2][hi & 3], frac(a));
+    }
     float dist = radius-r;
     if (dist < -pointer.w) return 0;
     float depth = max(0,dist/radius);
