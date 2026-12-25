@@ -18,7 +18,11 @@ struct Frame {
     std::bitset<max_items> selected{};
     std::bitset<max_items> cut{};
     RECT marquee{};
+    float zoom=1.f;
+    float content_zoom=1.f;
+    float position(float value) const {return (400.f+(value-400.f)*content_zoom)*side/800.f;}
 };
+void set_diameters(Frame& frame,float closed,float opened);
 class Renderer {
 public:
     Renderer();

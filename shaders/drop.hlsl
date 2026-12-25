@@ -5,6 +5,7 @@ cbuffer Params : register(b0) {
     float4 pointer; // xy, wave time, units per pixel
     float4 accent;
     float4 wallpaper; // UV origin, extent
+    float4 geometry; // optical scale about the canvas center
     Pigment lights[9];
 };
 Texture2D<float4> optics : register(t0);
@@ -30,7 +31,7 @@ float3 material(float2 uv, float angle, float depth, float offset) {
     return lerp(rim,base,smoothstep(.087,.128,depth));
 }
 float4 psMain(Vertex v) : SV_Target {
-    float2 p = (v.uv-.5)*800;
+    float2 p = (v.uv-.5)*800/geometry.x;
     float r = length(p);
     float t = state.x;
     float angle = atan2(p.y,p.x+.00001)*20.37183272;

@@ -2,6 +2,7 @@
 #include "core/shell_ops.hpp"
 #include "core/folder_drop.hpp"
 #include "selection.hpp"
+#include "core/diameters.hpp"
 #include <commctrl.h>
 #include <utility>
 #include "graphics/drop_renderer.hpp"
@@ -81,6 +82,7 @@ struct Widget {
     void resume_hover();
     studio::drop::Motion motion;
     studio::Frame frame;
+    int closed_px=1, open_px=1;
     Clock::time_point last_tick = Clock::now();
     float ripple = 1.0F;
     bool timer = false, grace = false, tracking = false, hovered = false;
@@ -192,15 +194,13 @@ void Widget::place() {
         space.x = work.left + (width + (2 * (offset % cols) + 1 - cols) * dx) / 2;
         space.y = work.top + (height + (2 * (offset / cols) + 1 - rows) * dy) / 2;
     }
-    UINT dpi = GetDpiForWindow(window), vertical_dpi = dpi;
-    const HMONITOR monitor = MonitorFromPoint({space.x, space.y}, MONITOR_DEFAULTTONEAREST);
-    // A foreign desktop parent can report its own DPI rather than this monitor's DPI.
-    GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi, &vertical_dpi);
-    const int old_side = frame.side;
-    frame.side = static_cast<int>(std::lround(static_cast<double>(space.size) / 0.35 * dpi / 96.0));
-    MONITORINFO info{sizeof(info)};
-    if (!moving && GetMonitorInfoW(monitor, &info)) {
-        const RECT& area = info.rcWork;
+    const auto monitor=studio::Diameters::for_space(space);
+    const int old_side=frame.side;
+    closed_px=monitor.pixels(space.size);
+    open_px=monitor.pixels(space.expanded_size);
+    frame.side=std::max(closed_px,open_px)+2;
+    if(!moving) {
+        const RECT& area=monitor.work;
         const LONG margin = frame.side / 2;
         const LONG mx = std::min(margin, (area.right - area.left) / 2);
         const LONG my = std::min(margin, (area.bottom - area.top) / 2);
@@ -219,6 +219,7 @@ void Widget::place() {
 void Widget::render() {
     frame.notify = window;
     frame.progress = static_cast<float>(motion.progress());
+    studio::set_diameters(frame,static_cast<float>(closed_px),static_cast<float>(open_px));
     frame.ripple = ripple;
     if (composed) {
         if (app.renderer.present(window, space, frame)) {
@@ -548,8 +549,8 @@ void Widget::begin_rename() {
                                  [&](const auto& item) { return item.path == rename_path; });
     const auto slot =
         studio::water::slot(static_cast<int>(space.items.size()), static_cast<int>(it - space.items.begin()));
-    POINT pt{static_cast<LONG>(slot.x * frame.side / 800),
-             static_cast<LONG>((slot.y + 45 * slot.scale) * frame.side / 800)};
+    POINT pt{static_cast<LONG>(frame.position(slot.x)),
+             static_cast<LONG>(frame.position(slot.y + 45 * slot.scale))};
     ClientToScreen(window, &pt);
     const int width = std::clamp(frame.side / 2, 180, 360);
     edit = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_CLIENTEDGE, L"EDIT", value.c_str(),

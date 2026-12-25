@@ -13,6 +13,12 @@ int main() {
     Space water;
     water.items.resize(9);
     Frame f{800};
+    set_diameters(f,600,300);
+    expect(inside(f,{665,400}),"independent large closed size");
+    f.progress=1;
+    set_diameters(f,600,300);
+    expect(!inside(f,{565,400}) && item_at(water,f,{327,342})==0,"rescaled icon and contour");
+    f=Frame{800};
     expect(inside(f,{400,400}),"collapsed centre");
     expect(!inside(f,{600,400}),"transparent margin");
     expect(item_at(water,f,{400,400})==-1,"no accidental launch in collapsed state");

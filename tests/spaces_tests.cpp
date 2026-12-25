@@ -30,18 +30,19 @@ int main() {
     check(studio::save_spaces({}, config) && studio::load_spaces(config).empty(),
           "deleting the last space persists");
     spaces[0].name = L"  Тест 漢字 = [\"цитата\"]  ";
-    spaces[0].size = 220;
+    spaces[0].size = 365;
+    spaces[0].expanded_size = 987;
     spaces[0].x = -2048;
     spaces[0].y = 120;
     spaces[0].visible = false;
     check(studio::save_spaces(spaces, config), "save");
     auto restored = studio::load_spaces(config);
-    check(restored[0].name == spaces[0].name && restored[0].size == 220 && restored[0].x == -2048 &&
+    check(restored[0].name == spaces[0].name && restored[0].size == 365 && restored[0].expanded_size==987 && restored[0].x == -2048 &&
               !restored[0].visible,
           "round trip");
-    spaces[0].size = 221;
+    spaces[0].size = 0;
     check(!studio::save_spaces(spaces, config), "reject invalid size");
-    check(studio::load_spaces(config)[0].size == 220, "failed save preserves existing");
+    check(studio::load_spaces(config)[0].size == 365, "failed save preserves existing");
     const auto file = directory / L"пример.txt";
     {
         std::ofstream output(file);

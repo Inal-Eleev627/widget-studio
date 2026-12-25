@@ -54,7 +54,7 @@ struct Blob {
     Vec4 box, shade;
 };
 struct Params {
-    Vec4 state, pointer, accent, mapping;
+    Vec4 state, pointer, accent, mapping, geometry;
     Blob lights[9];
 };
 struct Pose {
@@ -383,7 +383,8 @@ struct Renderer::Impl {
             return;
         const int n = static_cast<int>(s.items.size());
         const int hovered = item_at(s, f, f.hover);
-        const auto scale = D2D1::Matrix3x2F::Scale(side / 800.f, side / 800.f);
+        const auto scale = D2D1::Matrix3x2F::Scale(f.content_zoom,f.content_zoom,D2D1::Point2F(400,400)) *
+                            D2D1::Matrix3x2F::Scale(side / 800.f, side / 800.f);
         canvas->BeginDraw();
         canvas->SetTransform(scale);
         const float captions = smooth(.72f, .98f, u);
@@ -442,7 +443,8 @@ struct Renderer::Impl {
         Params values{};
         const float u = f.progress, m = 800.f / side;
         values.state = {water::spread(u), u, (s.transparency - 65) / 65.f, s.blur / 18.f};
-        values.pointer = {f.hover.x * m - 400, f.hover.y * m - 400, s.ripple ? f.ripple : 1, m};
+        values.geometry={f.zoom,0,0,0};
+        values.pointer = {(f.hover.x * m - 400)/f.zoom, (f.hover.y * m - 400)/f.zoom, s.ripple ? f.ripple : 1, m/f.zoom};
         constexpr Vec4 tints[] = {{0, 0, 0, 1},
                                   {.115f, .01f, .13f, 1},
                                   {.24f, .033f, -.05f, 1},
@@ -537,7 +539,7 @@ struct Renderer::Impl {
         POINT outline[128]{};
         for (int i = 0; i < 128; ++i) {
             const float a = i * (std::numbers::pi_v<float> / 64.f);
-            const float r = std::lerp(water::rest[i], water::open[i], spread) * side / 800.f + 1;
+            const float r = std::lerp(water::rest[i], water::open[i], spread) * f.zoom * side / 800.f + 1;
             outline[i] = {std::lround(side * .5f + std::cos(a) * r),
                           std::lround(side * .5f + std::sin(a) * r)};
         }

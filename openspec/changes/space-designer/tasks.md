@@ -1,7 +1,7 @@
 ## 1. Editor and desktop
 
 - [x] 1.1 Cache live resize frames
-- [ ] 1.2 Configure independent monitor-relative sizes
+- [x] 1.2 Configure independent monitor-relative sizes
 - [ ] 1.3 Choose arbitrary water colors
 - [x] 1.4 Remove content editing
 - [x] 1.5 Stage edits and indicate status

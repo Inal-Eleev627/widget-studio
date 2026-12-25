@@ -1,5 +1,6 @@
 #include "core/spaces.hpp"
 #include "resize_cache.hpp"
+#include "core/diameters.hpp"
 #include "core/folder_drop.hpp"
 #include "graphics/drop_renderer.hpp"
 #include "widgets/drop/motion.hpp"
@@ -40,6 +41,7 @@ enum Action {
     TabMotion,
     Ripple,
     Size,
+    OpenSize,
     Opacity,
     Blur,
     Duration,
@@ -259,10 +261,14 @@ struct Editor {
         studio::Frame f;
         f.notify = window;
         const float fit = std::min(774 * sy, 862 * sx);
-        const float side = fit * std::min(1.f + .52f * (1.f - static_cast<float>(preview.progress())),
-                                          model.current().size / 144.f);
-        f.side = std::max(1, static_cast<int>(side));
-        f.progress = static_cast<float>(preview.progress());
+        const auto& s=model.current();
+        const auto monitor=studio::Diameters::for_space(s);
+        const int c=monitor.pixels(s.size), o=monitor.pixels(s.expanded_size);
+        const float factor=fit/std::max({c,o,410});
+        const float side=fit;
+        f.side=std::max(1,static_cast<int>(fit));
+        f.progress=static_cast<float>(preview.progress());
+        studio::set_diameters(f,c*factor,o*factor);
         if (model.expanded && preview.needs_frame()) {
             f.hover = {f.side / 2, f.side / 2};
             f.ripple = std::min(1.f, f.progress * 1.35f);
@@ -377,23 +383,25 @@ struct Editor {
                    1344.f + static_cast<float>(model.tab) * 120, 170.f);
         auto& s = model.current();
         if (model.tab == 0) {
-            text(g, L"Материал", {1270, 198, 350, 34}, 21);
-            shape(g, {1270, 238, 377, 47}, color(0x333944), 8, color(0x4a515e));
-            text(g, L"Вода", {1288, 238, 300, 47}, 21);
-            text(g, L"Оттенок", {1270, 310, 350, 34}, 21);
+            text(g,L"Оттенок воды",{1270,194,350,34},21);
             constexpr unsigned colors[]{0x72c8fa, 0xb5a0e8, 0xffbb98, 0x78dfc3, 0xf6a0c3};
             for (int i = 0; i < 5; ++i) {
                 const float x = 1296 + static_cast<float>(i) * 58;
                 SolidBrush b(color(colors[i]));
-                g.FillEllipse(&b, x - 19, 357.f, 38.f, 38.f);
+                g.FillEllipse(&b, x - 19, 249.f, 38.f, 38.f);
                 if (s.tint == i) {
                     Pen p(blue, 3);
-                    g.DrawEllipse(&p, x - 23, 353.f, 46.f, 46.f);
+                    g.DrawEllipse(&p, x - 23, 245.f, 46.f, 46.f);
                 }
-                hit({x - 25, 351, 50, 50}, Accent + i);
+                hit({x - 25, 243, 50, 50}, Accent + i);
             }
-            slider(g, 428, L"Размер", std::to_wstring(s.size) + L" px", Size,
-                   static_cast<float>(s.size - 80) / 140);
+            const auto monitor=studio::Diameters::for_space(s);
+            auto size_slider=[&](int value,int action_id,float y,const wchar_t* name){
+                const int px=monitor.pixels(value);
+                slider(g,y,name,std::to_wstring(px)+L" px",action_id,static_cast<float>(px)/monitor.limit());
+            };
+            size_slider(s.size,Size,328,L"В покое");
+            size_slider(s.expanded_size,OpenSize,421,L"В раскрытом виде");
             slider(g, 513, L"Прозрачность", std::to_wstring(s.transparency) + L"%", Opacity,
                    static_cast<float>(s.transparency) / 100);
             slider(g, 597, L"Размытие", std::to_wstring(s.blur) + L" px", Blur,
@@ -427,7 +435,8 @@ struct Editor {
         const float t = std::clamp((x - 1274) / 370, 0.f, 1.f);
         auto& s = model.current();
         if (id == Size)
-            s.size = 80 + static_cast<int>(std::lround(t * 140));
+            s.size=studio::Diameters::for_space(s).dips(t);
+        if(id==OpenSize) s.expanded_size=studio::Diameters::for_space(s).dips(t);
         if (id == Opacity)
             s.transparency = static_cast<int>(std::lround(t * 100));
         if (id == Blur)
@@ -783,7 +792,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         const float x = static_cast<float>(GET_X_LPARAM(lp)) / e->sx,
                     y = static_cast<float>(GET_Y_LPARAM(lp)) / e->sy;
         const int id = e->action_at(x, y);
-        if (id == Size || id == Opacity || id == Blur || id == Duration) {
+        if (id == Size || id==OpenSize || id == Opacity || id == Blur || id == Duration) {
             e->dragging = id;
             SetCapture(window);
             e->set_slider(id, x);
@@ -940,8 +949,11 @@ bool tests(Editor& e) {
         return false;
     e.action(Accent + 3);
     e.set_slider(Size, 1644);
-    if (e.model.current().tint != 3 || e.model.current().size != 220)
+    if (e.model.current().tint != 3 || e.model.current().size != studio::Diameters::for_space(e.model.current()).dips(1.f))
         return false;
+    const int closed=e.model.current().size;
+    e.set_slider(OpenSize,1459);
+    if(e.model.current().size!=closed || e.model.current().expanded_size==closed) return false;
     const auto files=e.model.current().items;
     e.action(TabMotion);
     if(e.model.current().items!=files || e.model.tab!=TabMotion-TabView) return false;

@@ -15,7 +15,8 @@ struct Space {
     std::wstring name = L"Студия";
     std::vector<Item> items;
     int x = -1, y = -1;    // center in screen pixels, pair (-1,-1) means auto-place
-    int size = 144;        // collapsed diameter in DIPs 80..220
+    int size = 144;        // Independent diameters in DIPs, bounded by the current work area on display.
+    int expanded_size = 392;
     int tint = 0;          // 0 blue, 1 lilac, 2 peach, 3 mint, 4 pink
     int transparency = 65; // 0..100
     int blur = 18;         // 0..36

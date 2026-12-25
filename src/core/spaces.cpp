@@ -31,8 +31,8 @@ bool valid(const Spaces& spaces) {
         if (!valid_id(space.id) || std::find(ids.begin(), ids.end(), space.id) != ids.end())
             return false;
         ids.push_back(space.id);
-        if (!text_valid(space.name, 128) || space.items.size() > max_items || space.size < 80 ||
-            space.size > 220 || space.tint < 0 || space.tint > 4 || space.transparency < 0 ||
+        if (!text_valid(space.name, 128) || space.items.size() > max_items || space.size < 1 ||
+            space.expanded_size < 1 || space.tint < 0 || space.tint > 4 || space.transparency < 0 ||
             space.transparency > 100 || space.blur < 0 || space.blur > 36 || space.duration < 300 ||
             space.duration > 1600)
             return false;
@@ -203,6 +203,11 @@ Spaces load_spaces(const std::filesystem::path& input) {
             Space space;
             const auto group = section(static_cast<std::size_t>(i));
             space.name = read(path, group, L"name");
+            if(!number(path,group,L"expandedSize",space.expanded_size)) {
+                int previous=144;
+                number(path,group,L"size",previous);
+                space.expanded_size=MulDiv(previous,95,35);
+            }
             space.id = read(path, group, L"id");
             if (space.id.empty())
                 space.id = L"legacy-" + std::to_wstring(i);
@@ -267,6 +272,7 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
             ok = write_text(temporary, group, L"id", s.id) && write_text(temporary, group, L"name", s.name) &&
                  write_number(temporary, group, L"x", s.x) && write_number(temporary, group, L"y", s.y) &&
                  write_number(temporary, group, L"size", s.size) &&
+                 write_number(temporary, group, L"expandedSize", s.expanded_size) &&
                  write_number(temporary, group, L"tint", s.tint) &&
                  write_number(temporary, group, L"transparency", s.transparency) &&
                  write_number(temporary, group, L"blur", s.blur) &&

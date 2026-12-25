@@ -26,6 +26,12 @@ Slot slot(int count, int index) {
 } // namespace studio::water
 
 namespace studio {
+void set_diameters(Frame& f,float closed,float opened) {
+    const float t=water::spread(f.progress);
+    const float diameter=std::lerp(closed,opened,t);
+    f.zoom=diameter*800.f/(f.side*std::lerp(290.34f,768.f,t));
+    f.content_zoom=f.zoom;
+}
 bool inside(const Frame& f, POINT p) {
     if (f.side <= 0)
         return false;
@@ -36,7 +42,7 @@ bool inside(const Frame& f, POINT p) {
         return std::lerp(water::rest[i % 128], water::open[i % 128], water::spread(f.progress));
     };
     const float r = std::lerp(radius(lo), radius(lo + 1), angle - lo);
-    return x * x + y * y <= r * r;
+    return x * x + y * y <= r * r*f.zoom*f.zoom;
 }
 
 int item_at(const Space& s, const Frame& f, POINT p) {
@@ -45,7 +51,8 @@ int item_at(const Space& s, const Frame& f, POINT p) {
     const int n = static_cast<int>(s.items.size());
     for (int i = 0; i < n; ++i) {
         const auto [x, y, k] = water::slot(n, i);
-        const float dx = p.x * 800.f / f.side - x, dy = p.y * 800.f / f.side - y;
+        const float dx = (p.x * 800.f / f.side-400)/f.content_zoom+400-x;
+        const float dy = (p.y * 800.f / f.side-400)/f.content_zoom+400-y;
         if (std::abs(dx) < 83 * k && dy >= -54 * k && dy <= 98 * k)
             return i;
     }

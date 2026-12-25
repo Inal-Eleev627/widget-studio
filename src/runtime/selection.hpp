@@ -68,9 +68,8 @@ struct Selection {
         f.selected = before;
         for (int i = 0; i < count; ++i) {
             const auto [x, y, scale] = water::slot(count, i);
-            const float k = f.side / 800.f;
-            if ((x + 40 * scale) * k >= f.marquee.left && (x - 40 * scale) * k <= f.marquee.right &&
-                (y + 40 * scale) * k >= f.marquee.top && (y - 40 * scale) * k <= f.marquee.bottom) {
+            if (f.position(x + 40 * scale) >= f.marquee.left && f.position(x - 40 * scale) <= f.marquee.right &&
+                f.position(y + 40 * scale) >= f.marquee.top && f.position(y - 40 * scale) <= f.marquee.bottom) {
                 f.selected.flip(i);
                 focus = i;
             }
