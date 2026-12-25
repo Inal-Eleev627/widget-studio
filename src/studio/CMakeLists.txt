@@ -1,4 +1,4 @@
-add_executable(WidgetStudio WIN32 editor.cpp resize_cache.hpp shape_pad.hpp)
+add_executable(WidgetStudio WIN32 editor.cpp resize_cache.hpp title_panel.hpp shape_pad.hpp)
 studio_target(WidgetStudio)
 target_compile_definitions(WidgetStudio PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(WidgetStudio PRIVATE studio_graphics studio_core studio_drop gdiplus comdlg32 shell32 user32 gdi32 ole32)

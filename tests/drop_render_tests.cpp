@@ -64,6 +64,25 @@ int wmain(int argc, wchar_t** argv) {
     const auto custom=sample();
     const int alpha=(210*420+360)*4+3;
     if(custom.empty() || !resolved.at(alpha) || custom.at(alpha)) return 10;
+    open={420,0.f};
+    real.name=L"Hidden";
+    const auto hidden=sample();
+    real.name=L"Label";
+    if(sample()!=hidden || real.closed_title.visible)return 11;
+    real.closed_title.visible=true;
+    real.closed_title.color=0x00ff00;
+    real.closed_title.italic=true;
+    real.closed_title.underline=true;
+    const auto visible=sample();
+    if(visible.empty() || visible==hidden)return 12;
+    real.closed_title.x=74;
+    if(sample()==visible)return 13;
+    real.closed_title.visible=false;
+    if(sample()!=hidden)return 14;
+    open.progress=1;
+    const auto titled=sample();
+    real.open_title.visible=false;
+    if(sample()==titled)return 15;
     DestroyWindow(recipient);
     if (pending.empty() || resolved.empty() || pending == resolved)
         return 6;

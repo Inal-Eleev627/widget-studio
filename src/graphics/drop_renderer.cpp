@@ -56,7 +56,7 @@ struct Blob {
 struct Params {
     Vec4 state, pointer, accent, mapping, geometry;
     Blob lights[9];
-    std::array<float,128> contour;
+    std::array<float, 128> contour;
 };
 struct Pose {
     float x, y, scale, opacity, angle;
@@ -378,29 +378,106 @@ struct Renderer::Impl {
         brush->SetColor(D2D1::ColorF(1.f, 1.f, 1.f, alpha));
         output();
     }
+    struct Caption {
+        TitleStyle style;
+        std::wstring name;
+        ComPtr<IDWriteTextLayout> layout;
+        DWRITE_TEXT_METRICS metrics{};
+    } captions_cache[2];
+
+    void draw_title(const Space& s, const Frame& f, bool expanded, float opacity) {
+        const auto& style = expanded ? s.open_title : s.closed_title;
+        if (!style.visible || opacity <= 0 || s.name.empty())
+            return;
+        if (expanded && style == TitleStyle{} && !f.custom) {
+            text(s.name, title.Get(), 398.f, 147.f, 355, opacity);
+            return;
+        }
+        auto& entry = captions_cache[expanded ? 1 : 0];
+        if (!entry.layout || entry.name != s.name || entry.style.font != style.font ||
+            entry.style.size != style.size || entry.style.bold != style.bold ||
+            entry.style.italic != style.italic || entry.style.underline != style.underline) {
+            ComPtr<IDWriteTextFormat> format;
+            require(write->CreateTextFormat(
+                style.font.c_str(), nullptr, style.bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+                style.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(style.size), L"ru-RU", &format));
+            require(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+            ComPtr<IDWriteTextLayout> layout;
+            const auto length = static_cast<UINT32>(s.name.size());
+            require(write->CreateTextLayout(s.name.c_str(), length, format.Get(), 16384, 512, &layout));
+            if (style.underline)
+                require(layout->SetUnderline(TRUE, {0, length}));
+            require(layout->GetMetrics(&entry.metrics));
+            entry.layout = layout;
+            entry.name = s.name;
+            entry.style = style;
+        }
+        const float r = reference_radius(f);
+        const float w = std::max(1.f, entry.metrics.width), h = entry.metrics.height;
+        float scale = std::min(r / (expanded ? 384.f : 145.f), r * 1.65f / w);
+        const float dx = (style.x - 50) * r / 50, dy = (style.y - 50) * r / 50;
+        // Move the entire label inward near a rim, including hand-drawn indentations.
+        const float center = side * .5f;
+        auto fits = [&](float t) {
+            for (int j : {-1, 1})
+                for (int i = -4; i <= 4; ++i) {
+                    const POINT p{static_cast<LONG>(std::lround(center + dx * t + i * w * scale * .133f)),
+                                  static_cast<LONG>(std::lround(center + dy * t + j * h * scale * .55f))};
+                    if (!inside(f, p))
+                        return false;
+                }
+            return true;
+        };
+        for (int i = 0; i < 12 && !fits(0); ++i)
+            scale *= .85f;
+        float position = 1;
+        if (!fits(1)) {
+            float low = 0, high = 1;
+            for (int i = 0; i < 10; ++i) {
+                const float mid = (low + high) * .5f;
+                if (fits(mid))
+                    low = mid;
+                else
+                    high = mid;
+            }
+            position = low;
+        }
+        const float x = center + dx * position - w * scale * .5f,
+                    y = center + dy * position - h * scale * .5f;
+        canvas->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale) * D2D1::Matrix3x2F::Translation(x, y));
+        if (style.shadow) {
+            brush->SetColor(D2D1::ColorF(0x07121f, .85f * opacity));
+            canvas->DrawTextLayout({0, style.size * .07f}, entry.layout.Get(), brush.Get());
+        }
+        brush->SetColor(D2D1::ColorF(style.color, opacity));
+        canvas->DrawTextLayout({0, 0}, entry.layout.Get(), brush.Get());
+    }
     void content(const Space& s, const Frame& f) {
         const float u = f.progress;
-        if(u<=.24f){
+        if (u <= .24f) {
             canvas->BeginDraw();
             canvas->SetTransform(D2D1::Matrix3x2F::Identity());
-            const auto point=anchor_point(f);
-            const float size=anchor_size(f), a=1.f-smooth(.08f,.23f,u);
-            auto dot=D2D1::Ellipse(D2D1::Point2F(static_cast<float>(point.x),static_cast<float>(point.y)),size,size);
-            brush->SetColor(D2D1::ColorF(0xf45454,a));
-            canvas->FillEllipse(dot,brush.Get());
-            brush->SetColor(D2D1::ColorF(0xffded8,.8f*a));
-            canvas->DrawEllipse(dot,brush.Get(),1.f);
+            draw_title(s, f, false, 1.f - smooth(.02f, .24f, u));
+            canvas->SetTransform(D2D1::Matrix3x2F::Identity());
+            const auto point = anchor_point(f);
+            const float size = anchor_size(f), a = 1.f - smooth(.08f, .23f, u);
+            auto dot = D2D1::Ellipse(D2D1::Point2F(static_cast<float>(point.x), static_cast<float>(point.y)),
+                                     size, size);
+            brush->SetColor(D2D1::ColorF(0xf45454, a));
+            canvas->FillEllipse(dot, brush.Get());
+            brush->SetColor(D2D1::ColorF(0xffded8, .8f * a));
+            canvas->DrawEllipse(dot, brush.Get(), 1.f);
             require(canvas->EndDraw());
             return;
         }
         const int n = static_cast<int>(s.items.size());
         const int hovered = item_at(s, f, f.hover);
-        const auto scale = D2D1::Matrix3x2F::Scale(f.content_zoom,f.content_zoom,D2D1::Point2F(400,400)) *
-                            D2D1::Matrix3x2F::Scale(side / 800.f, side / 800.f);
+        const auto scale = D2D1::Matrix3x2F::Scale(f.content_zoom, f.content_zoom, D2D1::Point2F(400, 400)) *
+                           D2D1::Matrix3x2F::Scale(side / 800.f, side / 800.f);
         canvas->BeginDraw();
         canvas->SetTransform(scale);
         const float captions = smooth(.72f, .98f, u);
-        text(s.name, title.Get(), 398.f, 147.f, 355, captions);
         if (!n)
             text(L"Перетащите файлы сюда", empty.Get(), 400, 400, 485, captions);
         for (int i = 0; i < n; ++i) {
@@ -439,6 +516,8 @@ struct Renderer::Impl {
             else
                 text(item.name, label.Get(), shift, (baseline - v.y) / v.scale, 163, captions);
         }
+        canvas->SetTransform(scale);
+        draw_title(s, f, true, captions);
         canvas->SetTransform(D2D1::Matrix3x2F::Identity());
         if (!IsRectEmpty(&f.marquee)) {
             const auto r =
@@ -455,19 +534,21 @@ struct Renderer::Impl {
         Params values{};
         const float u = f.progress, m = 800.f / side;
         values.state = {water::spread(u), u, (s.transparency - 65) / 65.f, s.blur / 18.f};
-        values.geometry={f.zoom,f.custom?1.f:0.f,0,0};
-        if(f.custom) values.contour=f.contour;
-        values.pointer = {(f.hover.x * m - 400)/f.zoom, (f.hover.y * m - 400)/f.zoom, s.ripple ? f.ripple : 1, m/f.zoom};
+        values.geometry = {f.zoom, f.custom ? 1.f : 0.f, 0, 0};
+        if (f.custom)
+            values.contour = f.contour;
+        values.pointer = {(f.hover.x * m - 400) / f.zoom, (f.hover.y * m - 400) / f.zoom,
+                          s.ripple ? f.ripple : 1, m / f.zoom};
         constexpr Vec4 tints[] = {{0, 0, 0, 1},
                                   {.115f, .01f, .13f, 1},
                                   {.24f, .033f, -.05f, 1},
                                   {-.06f, .16f, .044f, 1},
                                   {.19f, -.01f, .075f, 1}};
         values.accent = tints[std::clamp(s.tint, 0, 4)];
-        if(s.custom_rgb>=0){
-            const auto rgb=s.custom_rgb;
-            values.accent={.55f*((rgb>>16)/255.f-.26f),.55f*(((rgb>>8)&255)/255.f-.37f),
-                .55f*((rgb&255)/255.f-.55f),1};
+        if (s.custom_rgb >= 0) {
+            const auto rgb = s.custom_rgb;
+            values.accent = {.55f * ((rgb >> 16) / 255.f - .26f), .55f * (((rgb >> 8) & 255) / 255.f - .37f),
+                             .55f * ((rgb & 255) / 255.f - .55f), 1};
         }
         values.mapping = {.22f, 0, .56f, 1};
         if (desktop) {
@@ -557,7 +638,7 @@ struct Renderer::Impl {
         POINT outline[128]{};
         for (int i = 0; i < 128; ++i) {
             const float a = i * (std::numbers::pi_v<float> / 64.f);
-            const float r = studio::radius(f,i) * f.zoom * side / 800.f + 1;
+            const float r = studio::radius(f, i) * f.zoom * side / 800.f + 1;
             outline[i] = {std::lround(side * .5f + std::cos(a) * r),
                           std::lround(side * .5f + std::sin(a) * r)};
         }

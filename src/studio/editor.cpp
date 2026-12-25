@@ -1,6 +1,7 @@
 #include "core/spaces.hpp"
 #include "resize_cache.hpp"
 #include "shape_pad.hpp"
+#include "title_panel.hpp"
 #include "core/diameters.hpp"
 #include "core/folder_drop.hpp"
 #include "graphics/drop_renderer.hpp"
@@ -42,6 +43,7 @@ enum Action {
     TabView,
     TabMotion,
     TabShape,
+    TabTitle,
     ResetShape,
     Ripple,
     Size,
@@ -258,6 +260,34 @@ struct Editor {
         g.FillEllipse(&b, thumb - 10, cy - 10, 20.f, 20.f);
         hit({1260, cy - 18, 396, 36}, id);
     }
+    studio::TitlePanel title_panel;
+    bool positioning = false;
+    studio::TitleStyle& caption() {
+        return edit_open ? model.current().open_title : model.current().closed_title;
+    }
+    bool place_caption(POINT client) {
+        if (simulating || preview.needs_frame() || !caption().visible)
+            return false;
+        const auto frame = preview_frame();
+        const POINT local{client.x - static_cast<int>(782 * sx - frame.side * .5f),
+                          client.y - static_cast<int>(487 * sy - frame.side * .5f)};
+        if (!positioning && (!studio::inside(frame, local) || client.y >= 849 * sy))
+            return false;
+        auto percent = [&](LONG p) {
+            return std::clamp(static_cast<int>(std::lround(50.f + (p - frame.side * .5f) * 50.f /
+                                                                      studio::reference_radius(frame))),
+                              0, 100);
+        };
+        auto& style = caption();
+        const int x = percent(local.x), y = percent(local.y);
+        if (style.x != x || style.y != y) {
+            style.x = x;
+            style.y = y;
+            model.dirty = true;
+            invalidate();
+        }
+        return true;
+    }
     studio::ShapePad pad;
     bool edit_open = true;
     studio::Shape& outline() { return edit_open ? model.current().open_shape : model.current().closed_shape; }
@@ -296,7 +326,8 @@ struct Editor {
         const auto frame = preview_frame();
         POINT local{client.x - static_cast<int>(782 * sx - frame.side * .5f),
                     client.y - static_cast<int>(487 * sy - frame.side * .5f)};
-        const bool over = studio::inside(frame, local) && !studio::on_anchor(frame,local) && client.y < 849 * sy;
+        const bool over =
+            studio::inside(frame, local) && !studio::on_anchor(frame, local) && client.y < 849 * sy;
         if (over != model.expanded) {
             preview_hover = local;
             transition(over);
@@ -436,8 +467,8 @@ struct Editor {
         }
         draw_preview(g);
         text(g, L"Капля", {1268, 67, 360, 51}, 32, ink, true);
-        const wchar_t* tabs[]{L"Вид", L"Движение", L"Форма"};
-        for (int i = 0; i <= TabShape - TabView; ++i) {
+        const wchar_t* tabs[]{L"Вид", L"Движение", L"Форма", L"Название"};
+        for (int i = 0; i <= TabTitle - TabView; ++i) {
             RectF r(1266 + static_cast<float>(i) * 96, 126, 96, 47);
             text(g, tabs[i], r, 17, ink, false, StringAlignmentCenter);
             hit(r, TabView + i);
@@ -483,8 +514,8 @@ struct Editor {
             text(g, L"Наведение раскрывает пространство.", {1270, 377, 377, 35}, 18, muted);
             text(g, L"Уход курсора собирает каплю.", {1270, 414, 377, 35}, 18, muted);
             text(g, L"В покое анимация не расходует CPU.", {1270, 451, 377, 35}, 17, muted);
-            text(g,L"Красная точка сверху позволяет",{1270,509,377,33},18,ink);
-            text(g,L"передвинуть свёрнутую каплю.",{1270,543,377,33},18,ink);
+            text(g, L"Красная точка сверху позволяет", {1270, 509, 377, 33}, 18, ink);
+            text(g, L"передвинуть свёрнутую каплю.", {1270, 543, 377, 33}, 18, ink);
         } else {
             button(g, {1270, 196, 182, 50}, L"В покое", Closed, !edit_open);
             button(g, {1465, 196, 182, 50}, L"Раскрыто", Expanded, edit_open);
@@ -493,7 +524,8 @@ struct Editor {
                 pad.paint(g, outline(), {1270, 321, 377, 377});
                 text(g, L"Линия замкнётся автоматически.", {1270, 710, 377, 30}, 17, muted);
                 button(g, {1270, 756, 377, 49}, L"Вернуть форму капли", ResetShape);
-            }
+            } else
+                title_panel.paint(g, caption());
         }
         if (!status.empty())
             text(g, status, {1270, 825, 377, 20}, 13, muted);
@@ -710,8 +742,12 @@ struct Editor {
         } else if (id == ResetShape) {
             outline() = {};
             model.dirty = true;
-        } else if (id >= TabView && id <= TabShape) {
+        } else if (id >= TabView && id <= TabTitle) {
             model.tab = id - TabView;
+            if (id >= TabShape && simulating) {
+                simulating = false;
+                transition(edit_open);
+            }
             status.clear();
         } else
             switch (id) {
@@ -890,6 +926,22 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             e->invalidate();
             return 0;
         }
+        if (!e->model.spaces.empty() && e->model.tab == TabTitle - TabView) {
+            if (x >= 1260 && y >= 261 && y <= 803) {
+                if (e->title_panel.click(window, x, y, e->caption())) {
+                    e->model.dirty = true;
+                    e->invalidate();
+                }
+                if (e->title_panel.dragging())
+                    SetCapture(window);
+                return 0;
+            }
+            if (e->place_caption({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)})) {
+                e->positioning = true;
+                SetCapture(window);
+                return 0;
+            }
+        }
         const int id = e->action_at(x, y);
         if (id == Size || id == OpenSize || id == Opacity || id == Blur || id == Duration) {
             e->dragging = id;
@@ -903,6 +955,17 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         e->hover_preview({-1, -1});
         return 0;
     case WM_MOUSEMOVE:
+        if (e->positioning) {
+            e->place_caption({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+            return 0;
+        }
+        if (e->title_panel.dragging()) {
+            if (e->title_panel.move(GET_X_LPARAM(lp) / e->sx, GET_Y_LPARAM(lp) / e->sy, e->caption())) {
+                e->model.dirty = true;
+                e->invalidate();
+            }
+            return 0;
+        }
         if (e->pad.drawing()) {
             e->pad.move(GET_X_LPARAM(lp) / e->sx, GET_Y_LPARAM(lp) / e->sy);
             e->invalidate();
@@ -917,6 +980,11 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             e->set_slider(e->dragging, static_cast<float>(GET_X_LPARAM(lp)) / e->sx);
         return 0;
     case WM_LBUTTONUP:
+        if (e->positioning || e->title_panel.dragging()) {
+            e->positioning = false;
+            e->title_panel.end();
+            ReleaseCapture();
+        }
         if (e->pad.drawing()) {
             e->pad.move(GET_X_LPARAM(lp) / e->sx, GET_Y_LPARAM(lp) / e->sy);
             if (e->pad.finish(e->outline()))
@@ -931,6 +999,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_CAPTURECHANGED:
         e->pad.cancel();
+        e->positioning = false;
+        e->title_panel.end();
         e->dragging = 0;
         return 0;
     case WM_MOUSEWHEEL: {
@@ -1096,6 +1166,19 @@ bool tests(Editor& e) {
     if (e.model.current().size != closed || e.model.current().expanded_size == closed)
         return false;
     const auto files = e.model.current().items;
+    e.action(TabTitle);
+    e.action(Closed);
+    (void)e.preview.advance(studio::drop::Motion::Seconds(2));
+    if (e.caption().visible || !e.title_panel.click(e.window, 1605, 280, e.caption()) || !e.caption().visible)
+        return false;
+    if (!e.place_caption({static_cast<LONG>(789 * e.sx), static_cast<LONG>(486 * e.sy)}) ||
+        e.caption().x <= 50)
+        return false;
+    if (!e.title_panel.click(e.window, 1605, 280, e.caption()) || e.caption().visible)
+        return false;
+    e.action(Expanded);
+    if (!e.caption().visible || e.caption().x != 50)
+        return false;
     e.action(TabShape);
     Bitmap padImage(1672, 941);
     Graphics pg(&padImage);
@@ -1197,6 +1280,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
         if (snapshot) {
             editor.model.spaces[1].blur += 1;
             editor.model.originals[2].id.clear();
+            if (argc > 3 && std::wstring(argv[3]) == L"shape")
+                editor.model.tab = TabShape - TabView;
+            if (argc > 3 && std::wstring(argv[3]) == L"title") {
+                editor.model.tab = TabTitle - TabView;
+                editor.model.expanded = editor.edit_open = false;
+                editor.preview.set_expanded(false);
+                (void)editor.preview.advance(studio::drop::Motion::Seconds(2));
+            }
         }
         if (snapshot)
             result = save_snapshot(editor, argv[2]) ? 0 : 2;

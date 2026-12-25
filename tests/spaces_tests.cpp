@@ -31,6 +31,10 @@ int main() {
           "deleting the last space persists");
     spaces[0].name = L"  Тест 漢字 = [\"цитата\"]  ";
     spaces[0].size = 365;
+    spaces[0].closed_title.visible=true;
+    spaces[0].closed_title.x=64;
+    spaces[0].open_title.visible=false;
+    spaces[0].open_title.font=L"Arial";
     spaces[0].closed_shape.radii.fill(.723481f);
     spaces[0].open_shape.radii.fill(.5123f);
     spaces[0].expanded_size = 987;
@@ -42,6 +46,7 @@ int main() {
     auto restored = studio::load_spaces(config);
     check(restored.front().custom_rgb==0x38A751,"custom water color round trip");
     check(restored[0].open_shape==spaces[0].open_shape && restored[0].closed_shape==spaces[0].closed_shape,"both shapes persisted");
+    check(restored[0].closed_title==spaces[0].closed_title && restored[0].open_title==spaces[0].open_title,"independent title visibility and style");
     check(restored[0].name == spaces[0].name && restored[0].size == 365 && restored[0].expanded_size==987 && restored[0].x == -2048 &&
               !restored[0].visible,
           "round trip");

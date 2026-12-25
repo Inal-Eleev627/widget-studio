@@ -8,5 +8,5 @@
 - [x] 1.6 Simulate pointer transitions
 - [x] 1.7 Draw separate outlines
 - [x] 1.8 Drag from collapsed handle
-- [ ] 1.9 Style and position titles
+- [x] 1.9 Style and position titles
 - [ ] 1.10 Adapt growth to screen edges

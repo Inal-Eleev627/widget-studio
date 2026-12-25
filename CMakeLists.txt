@@ -55,7 +55,7 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
     set_property(TARGET studio_drop PROPERTY FOLDER "03 Widgets/Spaces")
     if(BUILD_TESTING)
         set_property(TARGET drop_motion_tests drop_layout_tests drop_render_tests spaces_tests
-                     shape_tests shell_ops_tests windows_graphics_smoke PROPERTY FOLDER "04 Tests")
+                     shape_tests title_style_tests shell_ops_tests windows_graphics_smoke PROPERTY FOLDER "04 Tests")
         foreach(mode Continuous Experimental Nightly NightlyMemoryCheck)
             if(TARGET ${mode})
                 set_property(TARGET ${mode} PROPERTY FOLDER "90 Build/CTest")
