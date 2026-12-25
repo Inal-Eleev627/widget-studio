@@ -1,4 +1,4 @@
-#include "graphics/drop_renderer.hpp"
+#include "graphics/layout.hpp"
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
@@ -42,21 +42,39 @@ int main() {
     set_diameters(edge, 140, 1000, &circle);
     expect(fit_center(edge, desktop, {0, -80}).y == -45, "fit the actual custom boundary");
     Space fixed;
-    expect(fixed.icon_mode==IconMode::Desktop,"default never scales with the water");
+    expect(fixed.icon_mode == IconMode::Desktop, "default never scales with the water");
     fixed.items.resize(9);
-    Frame sizes{1200,1.f};
-    for(float width:{600.f,1100.f}){
-        set_diameters(sizes,180,width,&fixed);
-        configure_icons(sizes,fixed,width,1.5f,42);
-        expect(std::abs(sizes.grid.icon*sizes.content_zoom*sizes.side/800-63)<.01f,"native desktop icon size");
-        fixed.icon_mode=IconMode::Large;
-        configure_icons(sizes,fixed,width,1.5f,42);
-        expect(std::abs(sizes.grid.icon*sizes.content_zoom*sizes.side/800-144)<.01f,"fixed large icon");
-        fixed.icon_mode=IconMode::Desktop;
+    Frame sizes{1200, 1.f};
+    for (float width : {600.f, 1100.f}) {
+        set_diameters(sizes, 180, width, &fixed);
+        configure_icons(sizes, fixed, width, 1.5f, 42);
+        expect(std::abs(sizes.grid.icon * sizes.content_zoom * sizes.side / 800 - 63) < .01f,
+               "native desktop icon size");
+        fixed.icon_mode = IconMode::Large;
+        configure_icons(sizes, fixed, width, 1.5f, 42);
+        expect(std::abs(sizes.grid.icon * sizes.content_zoom * sizes.side / 800 - 144) < .01f,
+               "fixed large icon");
+        fixed.icon_mode = IconMode::Desktop;
     }
-    fixed.icon_mode=IconMode::Adaptive;
-    configure_icons(sizes,fixed,1100,1.5f,42);
-    expect(!sizes.grid.columns,"adaptive layout keeps reference spacing");
+    fixed.icon_mode = IconMode::Adaptive;
+    configure_icons(sizes, fixed, 1100, 1.5f, 42);
+    expect(!sizes.grid.columns, "adaptive layout keeps reference spacing");
+    fixed.icon_mode = IconMode::Medium;
+    fixed.items.resize(85);
+    set_diameters(sizes, 180, 392, &fixed);
+    configure_icons(sizes, fixed, 392, 1, 48);
+    expect(sizes.grid.columns == 3 && sizes.grid.rows == 2, "six visible cells");
+    expect(!sizes.wheel(-60, 85) && sizes.wheel(-60, 85) && sizes.first(85) == 3, "high resolution wheel");
+    sizes.reveal(84, 85);
+    expect(sizes.last(85) == 85 && sizes.first(85) == 81 && !sizes.wheel(-120, 85), "partial last row");
+    for (int i = sizes.first(85); i < sizes.last(85); ++i) {
+        auto slot = water::slot(sizes, 85, i);
+        expect(item_at(fixed, sizes,
+                       {std::lround(sizes.position(slot.x)), std::lround(sizes.position(slot.y))}) == i,
+               "scrolled hit");
+    }
+    sizes.reveal(0, 85);
+    expect(sizes.first(85) == 0 && !sizes.wheel(120, 85), "clamp at top");
     Space water;
     water.items.resize(9);
     Frame shape{800, 1.f};
@@ -87,7 +105,7 @@ int main() {
     f.progress = 1;
     water.items.clear();
     expect(item_at(water, f, {400, 400}) == -1, "empty");
-    for (int count = 1; count <= max_items; ++count) {
+    for (int count = 1; count <= 36; ++count) {
         water.items.resize(count);
         bool seen[max_items] = {};
         for (long y = 0; y < 800; y += 9)

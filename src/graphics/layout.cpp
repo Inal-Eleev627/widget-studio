@@ -23,35 +23,72 @@ Slot slot(int count, int index) {
     return {400 + ((index % cols) - (cells - 1) * .5f) * 180 * scale,
             409 + (row - (rows - 1) * .5f) * 152 * scale, scale};
 }
-Slot slot(const Frame& f,int count,int index){
-    const auto& g=f.grid;
-    if(!g.columns)return slot(count,index);
-    const int row=index/g.columns, cells=std::min(g.columns,count-row*g.columns);
-    const int rows=std::min(g.rows,(count+g.columns-1)/g.columns);
-    return {400.f+((index%g.columns)-(cells-1)*.5f)*g.width,
-            426.f+(row-(rows-1)*.5f)*g.height-(g.height-g.icon)*.36f,g.icon/82.f};
+Slot slot(const Frame& f, int count, int index) {
+    const auto& g = f.grid;
+    if (!g.columns)
+        return slot(std::min(count, 36), index - f.first(count));
+    const int row = index / g.columns, cells = std::min(g.columns, count - row * g.columns);
+    const int rows = std::min(g.rows, (count + g.columns - 1) / g.columns);
+    return {400.f + ((index % g.columns) - (cells - 1) * .5f) * g.width,
+            426.f + (row - f.first(count) / g.columns - (rows - 1) * .5f) * g.height -
+                (g.height - g.icon) * .36f,
+            g.icon / 82.f};
 }
 } // namespace studio::water
 
 namespace studio {
-void configure_icons(Frame& f,const Space& space,float open_pixels,float pixels_per_dip,int desktop_size){
-    f.grid={};
-    if(space.icon_mode==IconMode::Adaptive || open_pixels<=0)return;
-    const auto& shape=space.open_shape;
-    const float inset=shape.custom()?*std::min_element(shape.radii.begin(),shape.radii.end()):1.f;
-    const int dip=space.icon_mode==IconMode::Small?32:space.icon_mode==IconMode::Medium?48:
-        space.icon_mode==IconMode::Large?96:desktop_size;
+int Frame::columns(int count) const {
+    return grid.columns
+               ? grid.columns
+               : std::max(1, static_cast<int>(std::ceil(std::sqrt(static_cast<float>(std::min(count, 36))))));
+}
+int Frame::overflow(int count) const {
+    const int cols = columns(count);
+    return std::max(0, (count + cols - 1) / cols - (grid.rows ? grid.rows : 6));
+}
+int Frame::first(int count) const { return std::clamp(row, 0, overflow(count)) * columns(count); }
+int Frame::last(int count) const {
+    return std::min(count, first(count) + (grid.columns ? grid.columns * grid.rows : 36));
+}
+bool Frame::wheel(int delta, int count) {
+    if (progress < .99f || !overflow(count))
+        return false;
+    wheel_delta += delta;
+    const int before = std::clamp(row, 0, overflow(count));
+    row = std::clamp(before - wheel_delta / WHEEL_DELTA, 0, overflow(count));
+    wheel_delta %= WHEEL_DELTA;
+    return row != before;
+}
+void Frame::reveal(int index, int count) {
+    if (index < 0 || index >= count)
+        return;
+    const int target = index / columns(count);
+    const int rows = grid.rows ? grid.rows : 6;
+    row = std::clamp(std::clamp(row, target - rows + 1, target), 0, overflow(count));
+    wheel_delta = 0;
+}
+void configure_icons(Frame& f, const Space& space, float open_pixels, float pixels_per_dip,
+                     int desktop_size) {
+    f.grid = {};
+    if (space.icon_mode == IconMode::Adaptive || open_pixels <= 0)
+        return;
+    const auto& shape = space.open_shape;
+    const float inset = shape.custom() ? *std::min_element(shape.radii.begin(), shape.radii.end()) : 1.f;
+    const int dip = space.icon_mode == IconMode::Small    ? 32
+                    : space.icon_mode == IconMode::Medium ? 48
+                    : space.icon_mode == IconMode::Large  ? 96
+                                                          : desktop_size;
     // Keep caption type independent of icon size. Only shrink when even one cell cannot fit.
-    float unit=768.f*pixels_per_dip/(open_pixels*inset);
-    const float width=std::max(88.f,dip+24.f), height=dip+44.f;
-    unit=std::min({unit,528.f/width,464.f/height});
-    auto& g=f.grid;
-    g.width=width*unit;
-    g.height=height*unit;
-    g.icon=dip*unit;
-    g.font=12.f*unit;
-    g.columns=std::max(1,static_cast<int>(528.f/g.width));
-    g.rows=std::max(1,static_cast<int>(464.f/g.height));
+    float unit = 768.f * pixels_per_dip / (open_pixels * inset);
+    const float width = std::max(88.f, dip + 24.f), height = dip + 44.f;
+    unit = std::min({unit, 528.f / width, 464.f / height});
+    auto& g = f.grid;
+    g.width = width * unit;
+    g.height = height * unit;
+    g.icon = dip * unit;
+    g.font = 12.f * unit;
+    g.columns = std::max(1, static_cast<int>(528.f / g.width));
+    g.rows = std::max(1, static_cast<int>(464.f / g.height));
 }
 void set_diameters(Frame& f, float closed, float opened, const Space* space) {
     const float t = water::spread(f.progress);
@@ -135,13 +172,15 @@ int item_at(const Space& s, const Frame& f, POINT p) {
     if (f.progress < .99f || !inside(f, p))
         return -1;
     const int n = static_cast<int>(s.items.size());
-    for (int i = 0; i < n; ++i) {
-        const auto [x, y, k] = water::slot(f,n,i);
+    for (int i = f.first(n), end = f.last(n); i < end; ++i) {
+        const auto [x, y, k] = water::slot(f, n, i);
         const float dx = (p.x * 800.f / f.side - 400) / f.content_zoom + 400 - x;
         const float dy = (p.y * 800.f / f.side - 400) / f.content_zoom + 400 - y;
-        if(f.grid.columns){
-            if(std::abs(dx)<f.grid.width*.49f && std::abs(dy-(f.grid.height-f.grid.icon)*.36f)<f.grid.height*.49f)return i;
-        }else if (std::abs(dx) < 83 * k && dy >= -54 * k && dy <= 98 * k)
+        if (f.grid.columns) {
+            if (std::abs(dx) < f.grid.width * .49f &&
+                std::abs(dy - (f.grid.height - f.grid.icon) * .36f) < f.grid.height * .49f)
+                return i;
+        } else if (std::abs(dx) < 83 * k && dy >= -54 * k && dy <= 98 * k)
             return i;
     }
     return -1;

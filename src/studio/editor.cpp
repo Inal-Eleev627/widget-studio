@@ -293,6 +293,7 @@ struct Editor {
     studio::ShapePad pad;
     bool edit_open = true;
     studio::Shape& outline() { return edit_open ? model.current().open_shape : model.current().closed_shape; }
+    int preview_row=0,preview_delta=0;
     int desktop_size=48;
     static constexpr const wchar_t* icon_names[]={L"Как на рабочем столе",L"Мелкие",L"Средние",L"Крупные",L"Адаптивные"};
     bool simulating = false;
@@ -310,6 +311,8 @@ struct Editor {
         f.progress = static_cast<float>(preview.progress());
         studio::set_diameters(f, c * factor, o * factor, &s);
         studio::configure_icons(f,s,o*factor,monitor.dpi*factor/96.f,desktop_size);
+        f.row=std::clamp(preview_row,0,f.overflow(static_cast<int>(s.items.size())));
+        f.wheel_delta=preview_delta;
         if (model.expanded && preview.needs_frame()) {
             f.hover = simulating ? preview_hover : POINT{f.side / 2, f.side / 2};
             f.ripple = std::min(1.f, f.progress * 1.35f);
@@ -324,6 +327,15 @@ struct Editor {
         if (preview.needs_frame())
             SetTimer(window, 1, 16, nullptr);
         invalidate();
+    }
+    void wheel_preview(POINT client,int delta){
+        if(model.spaces.empty() || client.y>=849*sy)return;
+        auto f=preview_frame();
+        const POINT local{client.x-static_cast<int>(782*sx-f.side*.5f),client.y-static_cast<int>(487*sy-f.side*.5f)};
+        if(!studio::inside(f,local))return;
+        if(f.wheel(delta,static_cast<int>(model.current().items.size())))invalidate();
+        preview_row=f.row;
+        preview_delta=f.wheel_delta;
     }
     void hover_preview(POINT client) {
         if (!simulating || model.spaces.empty() || sizing)
@@ -553,6 +565,7 @@ struct Editor {
             return;
         const float t = std::clamp((x - 1274) / 370, 0.f, 1.f);
         auto& s = model.current();
+        if(id==OpenSize)preview_row=preview_delta=0;
         if (id == Size)
             s.size = studio::Diameters::for_space(s).dips(t);
         if (id == OpenSize)
@@ -586,6 +599,7 @@ struct Editor {
     void select_space(size_t index) {
         if (index >= model.spaces.size())
             return;
+        preview_row=preview_delta=0;
         model.selected = index;
 
         status.clear();
@@ -733,6 +747,7 @@ struct Editor {
                 select_space(n);
             }
         } else if(id>=IconFirst && id<IconFirst+5){
+            preview_row=preview_delta=0;
             model.current().icon_mode=static_cast<studio::IconMode>(id-IconFirst);
             model.dirty=true;
         } else if(id==IconMenu && !isolated){
@@ -1031,6 +1046,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     case WM_MOUSEWHEEL: {
         POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(window, &point);
+        if(point.x>=330*e->sx){
+            e->wheel_preview(point,GET_WHEEL_DELTA_WPARAM(wp));
+            return 0;
+        }
         const int delta = GET_WHEEL_DELTA_WPARAM(wp) > 0 ? -1 : 1;
         if (static_cast<float>(point.x) < 330 * e->sx)
             e->space_offset = std::clamp(e->space_offset + delta, 0,
@@ -1106,6 +1125,11 @@ bool tests(Editor& e) {
     if (!full || !reused || e.paints != full + 1)
         return false;
     e.model = Model(studio::defaults());
+    e.model.current().icon_mode=studio::IconMode::Large;
+    e.wheel_preview({static_cast<LONG>(782*e.sx),static_cast<LONG>(487*e.sy)},-WHEEL_DELTA);
+    if(e.preview_row!=1 || e.model.dirty)return false;
+    e.select_space(0);
+    e.model.current().icon_mode=studio::IconMode::Desktop;
     e.action(Simulate);
     (void)e.preview.advance(studio::drop::Motion::Seconds(2));
     if (e.preview.progress() != 0)

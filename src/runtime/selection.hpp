@@ -42,9 +42,9 @@ struct Selection {
     void navigate(Frame& f, int key, int count, bool ctrl, bool shift) {
         if (!count)
             return;
-        const int cols = f.grid.columns?f.grid.columns:static_cast<int>(std::ceil(std::sqrt(static_cast<float>(count))));
+        const int cols = f.columns(count);
         int i = focus;
-        if (key == VK_HOME || i < 0)
+        if (key == VK_HOME || (i < 0 && key != VK_END))
             i = 0;
         else if (key == VK_END)
             i = count - 1;
@@ -57,6 +57,7 @@ struct Selection {
         else if (key == VK_DOWN)
             i += cols;
         i = std::clamp(i, 0, count - 1);
+        f.reveal(i, count);
         if (ctrl && !shift)
             focus = i;
         else
@@ -66,10 +67,12 @@ struct Selection {
         f.marquee = {std::min(start.x, end.x), std::min(start.y, end.y), std::max(start.x, end.x),
                      std::max(start.y, end.y)};
         f.selected = before;
-        for (int i = 0; i < count; ++i) {
-            const auto [x, y, scale] = water::slot(f,count, i);
-            if (f.position(x + 40 * scale) >= f.marquee.left && f.position(x - 40 * scale) <= f.marquee.right &&
-                f.position(y + 40 * scale) >= f.marquee.top && f.position(y - 40 * scale) <= f.marquee.bottom) {
+        for (int i = f.first(count), limit = f.last(count); i < limit; ++i) {
+            const auto [x, y, scale] = water::slot(f, count, i);
+            if (f.position(x + 40 * scale) >= f.marquee.left &&
+                f.position(x - 40 * scale) <= f.marquee.right &&
+                f.position(y + 40 * scale) >= f.marquee.top &&
+                f.position(y - 40 * scale) <= f.marquee.bottom) {
                 f.selected.flip(i);
                 focus = i;
             }

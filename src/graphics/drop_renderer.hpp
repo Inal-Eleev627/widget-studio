@@ -9,8 +9,8 @@ inline constexpr UINT icon_ready = WM_APP + 76;
 // Square canvas. Surface pixels are premultiplied BGRA, transparent outside water.
 // At scale 1, closed diameter = 0.35*side, expanded width = 0.95*side.
 struct IconGrid {
-    int columns=0, rows=0;
-    float icon=82, width=166, height=152, font=19;
+    int columns = 0, rows = 0;
+    float icon = 82, width = 166, height = 152, font = 19;
 };
 struct Frame {
     int side = 0;
@@ -23,6 +23,13 @@ struct Frame {
     std::bitset<max_items> cut{};
     RECT marquee{};
     IconGrid grid;
+    int row = 0, wheel_delta = 0;
+    int columns(int count) const;
+    int overflow(int count) const;
+    int first(int count) const;
+    int last(int count) const;
+    bool wheel(int delta, int count);
+    void reveal(int index, int count);
     std::array<float, 128> contour{};
     bool custom = false;
     float zoom = 1.f;
@@ -30,7 +37,7 @@ struct Frame {
     float position(float value) const { return (400.f + (value - 400.f) * content_zoom) * side / 800.f; }
 };
 void set_diameters(Frame& frame, float closed, float opened, const Space* space = nullptr);
-void configure_icons(Frame& f,const Space& space,float open_pixels,float pixels_per_dip,int desktop_size);
+void configure_icons(Frame& f, const Space& space, float open_pixels, float pixels_per_dip, int desktop_size);
 float radius(const Frame& f, int index);
 class Renderer {
   public:

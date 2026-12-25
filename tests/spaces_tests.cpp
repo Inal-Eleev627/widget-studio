@@ -110,6 +110,10 @@ int main() {
     check(studio::refresh_folder(migrated, config) && migrated.items.size() == 2,
           "remove stale disk entries");
     check(!studio::refresh_folder(migrated, config), "unchanged directory requires no redraw");
+    for(int i=0;i<60;++i)std::ofstream(folder/(std::to_wstring(i)+L".txt"))<<"sample";
+    check(studio::refresh_folder(migrated,config) && migrated.items.size()==62,"discover overflow beyond first 36");
+    check(studio::save_spaces(legacy,config) && studio::load_spaces(config)[0].items.size()==62,
+          "restore all folder rows and external references");
     space.name = L"invalid\nname";
     check(!studio::save_spaces({space}, config), "reject multiline values");
     WNDCLASSW runtimeClass{};

@@ -61,8 +61,8 @@ struct Params {
 struct Pose {
     float x, y, scale, opacity, angle;
 };
-Pose pose(int i, int n, float t,const Frame* frame=nullptr) {
-    auto [x, y, k] = frame?water::slot(*frame,n,i):water::slot(n, i);
+Pose pose(int i, int n, float t, const Frame* frame = nullptr) {
+    auto [x, y, k] = frame ? water::slot(*frame, n, i) : water::slot(n, i);
     auto a = water::pigments[i % 9];
     const float u = smooth(.04f + .019f * ((i * 5) % 9), .77f + .018f * ((i * 5) % 9), t);
     const float arc = std::sin(u * 3.141593f), turn = arc * (.49f + .07f * (i % 5));
@@ -113,7 +113,7 @@ class ShellIcons {
   public:
     bool take(const std::wstring& path, HWND window, HICON& icon) {
         std::lock_guard lock(mutex);
-        if (requests.size() >= max_items * max_spaces && !requests.contains(path))
+        if (requests.size() >= 1024 && !requests.contains(path))
             return false;
         auto [it, inserted] = requests.try_emplace(path);
         auto& pending = it->second;
@@ -341,7 +341,7 @@ struct Renderer::Impl {
         auto it = icons.find(path);
         if (it != icons.end())
             return it->second.Get();
-        if (icons.size() >= max_items * max_spaces)
+        if (icons.size() >= 1024)
             icons.clear();
         ComPtr<ID2D1Bitmap> image;
         HICON handle{};
@@ -489,11 +489,10 @@ struct Renderer::Impl {
         const float captions = smooth(.72f, .98f, u);
         if (!n)
             text(L"Перетащите файлы сюда", empty.Get(), 400, 400, 485, captions);
-        const auto& grid=f.grid;
-        const int shown=grid.columns?std::min(n,grid.rows*grid.columns):n;
-        for (int i = 0; i < shown; ++i) {
+        const auto& grid = f.grid;
+        for (int i = f.first(n), end = f.last(n); i < end; ++i) {
             const auto& item = s.items[i];
-            auto v = pose(i, n, u,&f);
+            auto v = pose(i, n, u, &f);
             if (v.opacity <= 0)
                 continue;
             const auto local = D2D1::Matrix3x2F::Rotation(v.angle * 57.29578f) *
@@ -502,10 +501,11 @@ struct Renderer::Impl {
             canvas->SetTransform(local);
             const float size = hovered == i ? 1.06f : 1;
             if (f.selected[i] && captions > 0) {
-                auto rect=D2D1::RectF(-83,-52,83,98);
-                if(grid.columns){
-                    const float k=82/grid.icon,x=grid.width*.48f*k,y=grid.height*.48f*k,dy=(grid.height-grid.icon)*.36f*k;
-                    rect=D2D1::RectF(-x,dy-y,x,dy+y);
+                auto rect = D2D1::RectF(-83, -52, 83, 98);
+                if (grid.columns) {
+                    const float k = 82 / grid.icon, x = grid.width * .48f * k, y = grid.height * .48f * k,
+                                dy = (grid.height - grid.icon) * .36f * k;
+                    rect = D2D1::RectF(-x, dy - y, x, dy + y);
                 }
                 const auto box = D2D1::RoundedRect(rect, 8, 8);
                 brush->SetColor(D2D1::ColorF(.31f, .68f, 1.f, .31f * captions));
@@ -524,12 +524,12 @@ struct Renderer::Impl {
                                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             } else
                 text(L"?", title.Get(), 0, 0, 100, v.opacity);
-            if(grid.columns){
-                const float label_scale=grid.font/19.f;
-                const float y=v.y+grid.icon*.5f+grid.font*.36f;
-                canvas->SetTransform(D2D1::Matrix3x2F::Scale(label_scale,label_scale)*
-                    D2D1::Matrix3x2F::Translation(v.x,y)*scale);
-                text(item.name,file_label.Get(),0,12,grid.width*.93f/label_scale,captions);
+            if (grid.columns) {
+                const float label_scale = grid.font / 19.f;
+                const float y = v.y + grid.icon * .5f + grid.font * .36f;
+                canvas->SetTransform(D2D1::Matrix3x2F::Scale(label_scale, label_scale) *
+                                     D2D1::Matrix3x2F::Translation(v.x, y) * scale);
+                text(item.name, file_label.Get(), 0, 12, grid.width * .93f / label_scale, captions);
                 continue;
             }
             constexpr float labels[]{213, 405, 603, 214, 405, 602, 214, 405, 602};
@@ -541,6 +541,25 @@ struct Renderer::Impl {
                 text(item.name, label.Get(), shift, (baseline - v.y) / v.scale, 163, captions);
         }
         canvas->SetTransform(scale);
+        if (f.overflow(n) && captions > 0) {
+            // A beaded glass track follows the inner right edge. Each bead is a scroll stop.
+            const int stops = f.overflow(n) + 1, ticks = std::min(7, stops);
+            const float length = std::min(214.f, 34.f * (ticks - 1));
+            const float top = 409.f - length * .5f;
+            const float y = top + length * (f.first(n) / f.columns(n)) / (stops - 1);
+            constexpr float x = 301.f + 400.f;
+            brush->SetColor(D2D1::ColorF(0xd1ebff, .35f * captions));
+            canvas->DrawLine({x, top}, {x, top + length}, brush.Get(), 2.3f);
+            for (int j = 0; j < ticks; ++j) {
+                const float cy = top + j * length / (ticks - 1);
+                brush->SetColor(D2D1::ColorF(0xe4f6ff, .58f * captions));
+                canvas->FillEllipse(D2D1::Ellipse({x, cy}, 4.6f, 4.6f), brush.Get());
+            }
+            brush->SetColor(D2D1::ColorF(0x55beff, .47f * captions));
+            canvas->FillEllipse(D2D1::Ellipse({x, y}, 12, 12), brush.Get());
+            brush->SetColor(D2D1::ColorF(0xf1fbff, .98f * captions));
+            canvas->FillEllipse(D2D1::Ellipse({x, y}, 8, 8), brush.Get());
+        }
         draw_title(s, f, true, captions);
         canvas->SetTransform(D2D1::Matrix3x2F::Identity());
         if (!IsRectEmpty(&f.marquee)) {

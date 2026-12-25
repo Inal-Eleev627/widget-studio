@@ -35,7 +35,7 @@ struct Space {
     bool operator==(const Space&) const = default;
 };
 using Spaces = std::vector<Space>;
-inline constexpr int max_items = 36;
+inline constexpr int max_items = 1024;
 inline constexpr int max_spaces = 16;
 Spaces defaults();
 std::filesystem::path config_path();

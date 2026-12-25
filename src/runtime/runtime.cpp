@@ -419,6 +419,7 @@ void Widget::sync(bool force) {
     if (studio::refresh_folder(space) || force) {
         selection.reset(frame);
         frame.cut.reset();
+        frame.row=std::min(frame.row,frame.overflow(static_cast<int>(space.items.size())));
         const auto items = space.items;
         app.persist(*this, [&](studio::Space& current) { current.items = items; });
         render();
@@ -572,6 +573,9 @@ void Widget::begin_rename() {
     const auto value = hidden ? path.stem().wstring() : path.filename().wstring();
     const auto it = std::find_if(space.items.begin(), space.items.end(),
                                  [&](const auto& item) { return item.path == rename_path; });
+    const auto previous=frame.row;
+    frame.reveal(static_cast<int>(it-space.items.begin()),static_cast<int>(space.items.size()));
+    if(frame.row!=previous)render();
     const auto slot =
         studio::water::slot(frame,static_cast<int>(space.items.size()), static_cast<int>(it - space.items.begin()));
     POINT pt{static_cast<LONG>(frame.position(slot.x)),
@@ -723,6 +727,16 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
         ScreenToClient(window, &point);
         return studio::inside(frame, point) ? HTCLIENT : HTTRANSPARENT;
+    }
+    case WM_MOUSEWHEEL:{
+        POINT p{GET_X_LPARAM(lparam),GET_Y_LPARAM(lparam)};
+        ScreenToClient(window,&p);
+        if(!edit && !busy && !pressed && studio::inside(frame,p) &&
+           frame.wheel(GET_WHEEL_DELTA_WPARAM(wparam),static_cast<int>(space.items.size()))){
+            frame.hover=p;
+            render();
+        }
+        return 0;
     }
     case WM_MOUSEMOVE:
         pointer_move({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)}, wparam);
@@ -1102,6 +1116,18 @@ int test_runtime(HINSTANCE instance) {
     SendMessageW(widget.window, WM_KEYDOWN, VK_ESCAPE, 0);
     if (widget.frame.selected.any())
         return 54;
+    widget.space.items.resize(85,widget.space.items.front());
+    widget.render();
+    POINT mouse{widget.frame.side/2,widget.frame.side/2};
+    ClientToScreen(widget.window,&mouse);
+    SendMessageW(widget.window,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),MAKELPARAM(mouse.x,mouse.y));
+    if(widget.frame.row!=1 || widget.timer)return 60;
+    widget.key(VK_END,false,false,false);
+    if(widget.frame.row!=widget.frame.overflow(85) || !widget.frame.selected[84]) return 61;
+    widget.key(VK_HOME,false,false,false);
+    if(widget.frame.row!=0 || !widget.frame.selected[0])return 62;
+    widget.space.items.resize(1);
+    widget.selection.reset(widget.frame);
     studio::Selection selection;
     studio::Frame sample{800, 1.f};
     selection.select(sample, 1);

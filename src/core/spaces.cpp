@@ -304,6 +304,10 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
         for (std::size_t i = 0; ok && i < spaces.size(); ++i) {
             const auto& s = spaces[i];
             const auto group = section(i);
+            // Folder contents are discovered on load. Persist samples and external references only.
+            std::vector<const Item*> links;
+            for(const auto& item:s.items)
+                if(!managed_item(s,item,path))links.push_back(&item);
             ok = write_text(temporary, group, L"id", s.id) && write_text(temporary, group, L"name", s.name) &&
                  write_number(temporary, group, L"x", s.x) && write_number(temporary, group, L"y", s.y) &&
                  write_number(temporary, group, L"size", s.size) &&
@@ -320,10 +324,10 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
                  write_number(temporary, group, L"duration", s.duration) &&
                  write_number(temporary, group, L"ripple", s.ripple) &&
                  write_number(temporary, group, L"visible", s.visible) &&
-                 write_number(temporary, group, L"items", static_cast<int>(s.items.size()));
-            for (std::size_t j = 0; ok && j < s.items.size(); ++j) {
+                 write_number(temporary, group, L"items", static_cast<int>(links.size()));
+            for (std::size_t j = 0; ok && j < links.size(); ++j) {
                 const auto item_group = group + L".item." + std::to_wstring(j);
-                const auto& item = s.items[j];
+                const auto& item = *links[j];
                 ok = write_text(temporary, item_group, L"name", item.name) &&
                      write_text(temporary, item_group, L"path", item.path) &&
                      write_number(temporary, item_group, L"sample", item.sample);
