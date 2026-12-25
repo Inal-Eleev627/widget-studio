@@ -37,6 +37,7 @@ enum Action {
     Settings,
     Closed,
     Expanded,
+    Simulate,
     TabView,
     TabMotion,
     Ripple,
@@ -45,15 +46,17 @@ enum Action {
     Opacity,
     Blur,
     Duration,
-    Palette, ResetTint,
+    Palette,
+    ResetTint,
     Row = 200,
     Eye = 300
 };
 enum class Phase { Applied, Modified, Draft };
 struct Model {
     Phase phase(size_t index) const {
-        if(originals.at(index).id.empty()) return Phase::Draft;
-        return spaces.at(index)==originals[index] ? Phase::Applied : Phase::Modified;
+        if (originals.at(index).id.empty())
+            return Phase::Draft;
+        return spaces.at(index) == originals[index] ? Phase::Applied : Phase::Modified;
     }
     studio::Spaces spaces;
     studio::Spaces originals;
@@ -128,13 +131,16 @@ struct Model {
     }
     bool preserve_positions(const studio::Spaces& latest) {
         // Folder contents and position belong to the desktop, never to the draft.
-        for(size_t i=0;i<spaces.size();++i){
-            if(originals[i].id.empty()) continue;
-            const auto found=std::find_if(latest.begin(),latest.end(),[&](const auto& saved){return saved.id==spaces[i].id;});
-            if(found==latest.end()) continue;
-            spaces[i].x=originals[i].x=found->x;
-            spaces[i].y=originals[i].y=found->y;
-            spaces[i].items=originals[i].items=found->items;
+        for (size_t i = 0; i < spaces.size(); ++i) {
+            if (originals[i].id.empty())
+                continue;
+            const auto found = std::find_if(latest.begin(), latest.end(),
+                                            [&](const auto& saved) { return saved.id == spaces[i].id; });
+            if (found == latest.end())
+                continue;
+            spaces[i].x = originals[i].x = found->x;
+            spaces[i].y = originals[i].y = found->y;
+            spaces[i].items = originals[i].items = found->items;
         }
         return true;
     }
@@ -220,12 +226,12 @@ struct Editor {
         if (!visible)
             g.DrawLine(&p, x, y + 18, x + 24, y - 3);
     }
-    unsigned tint_color(int tint,int custom) const {
+    unsigned tint_color(int tint, int custom) const {
         constexpr unsigned colors[]{0x7ab8ee, 0xb3a0e9, 0xf5b89f, 0x71d9bf, 0xf49ab9};
-        return custom<0?colors[std::clamp(tint,0,4)]:static_cast<unsigned>(custom);
+        return custom < 0 ? colors[std::clamp(tint, 0, 4)] : static_cast<unsigned>(custom);
     }
-    void small_drop(Graphics& g, RectF r, int tint,int custom=-1) {
-        LinearGradientBrush b(r, color(tint_color(tint,custom)), color(0x223952), 45.f);
+    void small_drop(Graphics& g, RectF r, int tint, int custom = -1) {
+        LinearGradientBrush b(r, color(tint_color(tint, custom)), color(0x223952), 45.f);
         g.FillEllipse(&b, r);
         Pen rim(color(0xe0f3ff, 190), 1.6f);
         g.DrawEllipse(&rim, r);
@@ -249,6 +255,48 @@ struct Editor {
         g.FillEllipse(&b, thumb - 10, cy - 10, 20.f, 20.f);
         hit({1260, cy - 18, 396, 36}, id);
     }
+    bool simulating = false;
+    POINT preview_hover{-1, -1};
+    studio::Frame preview_frame() const {
+        studio::Frame f;
+        f.notify = window;
+        const float fit = std::min(774 * sy, 862 * sx);
+        const auto& s = model.spaces.at(model.selected);
+        const auto monitor = studio::Diameters::for_space(s);
+        const int c = monitor.pixels(s.size), o = monitor.pixels(s.expanded_size);
+        const float factor = fit / std::max({c, o, 410});
+
+        f.side = std::max(1, static_cast<int>(fit));
+        f.progress = static_cast<float>(preview.progress());
+        studio::set_diameters(f, c * factor, o * factor);
+        if (model.expanded && preview.needs_frame()) {
+            f.hover = simulating ? preview_hover : POINT{f.side / 2, f.side / 2};
+            f.ripple = std::min(1.f, f.progress * 1.35f);
+        }
+
+        return f;
+    }
+    void transition(bool expanded) {
+        model.expanded = expanded;
+        preview.set_expanded(expanded);
+        last_tick = GetTickCount64();
+        if (preview.needs_frame())
+            SetTimer(window, 1, 16, nullptr);
+        invalidate();
+    }
+    void hover_preview(POINT client) {
+        if (!simulating || model.spaces.empty() || sizing)
+            return;
+        const auto frame = preview_frame();
+        POINT local{client.x - static_cast<int>(782 * sx - frame.side * .5f),
+                    client.y - static_cast<int>(487 * sy - frame.side * .5f)};
+        const bool over = studio::inside(frame, local) && client.y < 849 * sy;
+        if (over != model.expanded) {
+            preview_hover = local;
+            transition(over);
+        }
+    }
+    std::unique_ptr<Bitmap> cached_scene;
     void draw_preview(Graphics& g) {
         const RectF area(330, 48, 905, 893);
         if (landscape) {
@@ -256,26 +304,25 @@ struct Editor {
                         ih = static_cast<float>(landscape->GetHeight());
             const float scale = std::max(area.Width / iw, area.Height / ih);
             const float cw = area.Width / scale, ch = area.Height / scale;
-            g.DrawImage(landscape.get(), area, (iw - cw) / 2, (ih - ch) / 2, cw, ch, UnitPixel);
+            const int w = std::max(1, static_cast<int>(area.Width * sx + .5f));
+            const int h = std::max(1, static_cast<int>(area.Height * sy + .5f));
+            if (!cached_scene || static_cast<int>(cached_scene->GetWidth()) != w ||
+                static_cast<int>(cached_scene->GetHeight()) != h) {
+                cached_scene = std::make_unique<Bitmap>(w, h, PixelFormat32bppPARGB);
+                Graphics layer(cached_scene.get());
+                layer.DrawImage(landscape.get(), RectF(0, 0, static_cast<float>(w), static_cast<float>(h)),
+                                (iw - cw) / 2, (ih - ch) / 2, cw, ch, UnitPixel);
+            }
+            const auto background_state = g.Save();
+            g.ResetTransform();
+            g.DrawImage(cached_scene.get(), static_cast<int>(330 * sx), static_cast<int>(48 * sy), w, h);
+            g.Restore(background_state);
         } else {
             LinearGradientBrush bg(area, color(0x7f6d99), color(0x153753), 90.f);
             g.FillRectangle(&bg, area);
         }
-        studio::Frame f;
-        f.notify = window;
-        const float fit = std::min(774 * sy, 862 * sx);
-        const auto& s=model.current();
-        const auto monitor=studio::Diameters::for_space(s);
-        const int c=monitor.pixels(s.size), o=monitor.pixels(s.expanded_size);
-        const float factor=fit/std::max({c,o,410});
-        const float side=fit;
-        f.side=std::max(1,static_cast<int>(fit));
-        f.progress=static_cast<float>(preview.progress());
-        studio::set_diameters(f,c*factor,o*factor);
-        if (model.expanded && preview.needs_frame()) {
-            f.hover = {f.side / 2, f.side / 2};
-            f.ripple = std::min(1.f, f.progress * 1.35f);
-        }
+        const auto f = preview_frame();
+        const float side = static_cast<float>(f.side);
         const HBITMAP image = renderer.draw(model.current(), f);
         if (image) {
             BITMAP info{};
@@ -296,26 +343,31 @@ struct Editor {
             shape(g, {355, 65, 283, 31}, color(0x182233, 170), 8);
             text(g, L"Предпросмотр · демо-файлы", {369, 65, 260, 31}, 15, ink);
         }
-        shape(g, {613, 849, 356, 57}, color(0x28364c, 220), 28, color(0x6e7c96));
-        shape(g, {model.expanded ? 784.f : 619.f, 855, model.expanded ? 179.f : 165.f, 44}, blue, 24);
-        text(g, L"В покое", {619, 855, 165, 44}, 20, model.expanded ? ink : color(0x0b1624), false,
-             StringAlignmentCenter);
-        text(g, L"При наведении", {784, 855, 179, 44}, 20, model.expanded ? color(0x0b1624) : ink, false,
-             StringAlignmentCenter);
-        hit({619, 849, 165, 57}, Closed);
-        hit({784, 849, 185, 57}, Expanded);
-    }
-    bool sizing=false;
-    unsigned paints=0;
-    studio::ResizeCache cache;
-    void display(HDC dc,int width,int height) {
-        if(sizing && cache.copy(dc,width,height)) return;
-        HDC buffer=cache.prepare(dc,width,height);
-        {
-            Graphics frame(buffer?buffer:dc);
-            paint(frame,width,height);
+        shape(g, {505, 849, 555, 57}, color(0x243249, 240), 28, color(0x6e7c96));
+        const int chosen = simulating ? Simulate : model.expanded ? Expanded : Closed;
+        constexpr const wchar_t* labels[] = {L"В покое", L"Раскрыто", L"Симуляция"};
+        for (int i = 0; i < 3; ++i) {
+            RectF box{511.f + i * 181, 855, 181, 44};
+            if (chosen == Closed + i)
+                shape(g, box, blue, 22);
+            text(g, labels[i], box, 19, chosen == Closed + i ? color(0x0b1624) : ink, false,
+                 StringAlignmentCenter);
+            hit(box, Closed + i);
         }
-        if(buffer) cache.copy(dc,width,height);
+    }
+    bool sizing = false;
+    unsigned paints = 0;
+    studio::ResizeCache cache;
+    void display(HDC dc, int width, int height) {
+        if (sizing && cache.copy(dc, width, height))
+            return;
+        HDC buffer = cache.prepare(dc, width, height);
+        {
+            Graphics frame(buffer ? buffer : dc);
+            paint(frame, width, height);
+        }
+        if (buffer)
+            cache.copy(dc, width, height);
     }
     void paint(Graphics& g, int width, int height) {
         ++paints;
@@ -348,14 +400,19 @@ struct Editor {
                 shape(g, {12, y, 306, 70}, color(0x363c48), 11);
                 shape(g, {12, y + 9, 5, 52}, blue, 3);
             }
-            small_drop(g, {36, y + 10, 50, 50}, model.spaces[i].tint,model.spaces[i].custom_rgb);
-            text(g, model.spaces[i].name, {98, y+5, 174, 34}, 21);
-            const auto phase=model.phase(i);
-            const auto dot=phase==Phase::Draft ? blue : phase==Phase::Modified ? color(0xffc06c) : color(0x7be0bc);
+            small_drop(g, {36, y + 10, 50, 50}, model.spaces[i].tint, model.spaces[i].custom_rgb);
+            text(g, model.spaces[i].name, {98, y + 5, 174, 34}, 21);
+            const auto phase = model.phase(i);
+            const auto dot = phase == Phase::Draft      ? blue
+                             : phase == Phase::Modified ? color(0xffc06c)
+                                                        : color(0x7be0bc);
             SolidBrush badge(dot);
-            g.FillEllipse(&badge,102.f,y+47,8.f,8.f);
-            text(g,phase==Phase::Draft ? L"Новое" : phase==Phase::Modified ? L"Есть изменения" : L"Применено",
-                 {115,y+38,152,25},15,dot);
+            g.FillEllipse(&badge, 102.f, y + 47, 8.f, 8.f);
+            text(g,
+                 phase == Phase::Draft      ? L"Новое"
+                 : phase == Phase::Modified ? L"Есть изменения"
+                                            : L"Применено",
+                 {115, y + 38, 152, 25}, 15, dot);
             hit({22, y, 245, 70}, Row + static_cast<int>(i));
             eye(g, 276, y + 28, model.spaces[i].visible);
             hit({269, y + 12, 42, 46}, Eye + static_cast<int>(i));
@@ -374,7 +431,7 @@ struct Editor {
         draw_preview(g);
         text(g, L"Капля", {1268, 67, 360, 51}, 32, ink, true);
         const wchar_t* tabs[]{L"Вид", L"Движение"};
-        for (int i = 0; i <= TabMotion-TabView; ++i) {
+        for (int i = 0; i <= TabMotion - TabView; ++i) {
             RectF r(1267 + static_cast<float>(i) * 120, 126, 120, 47);
             text(g, tabs[i], r, 21, ink, false, StringAlignmentCenter);
             hit(r, TabView + i);
@@ -386,23 +443,24 @@ struct Editor {
                    1344.f + static_cast<float>(model.tab) * 120, 170.f);
         auto& s = model.current();
         if (model.tab == 0) {
-            text(g,L"Оттенок воды",{1270,194,350,34},21);
-            const auto rgb=tint_color(s.tint,s.custom_rgb);
+            text(g, L"Оттенок воды", {1270, 194, 350, 34}, 21);
+            const auto rgb = tint_color(s.tint, s.custom_rgb);
             wchar_t hex[12]{};
-            swprintf_s(hex,L"#%06X",rgb);
-            shape(g,{1270,239,239,53},color(0x333944),10,color(0x4a515e));
-            shape(g,{1283,250,42,31},color(rgb),6);
-            text(g,hex,{1336,241,129,48},19);
-            text(g,L"…",{1462,235,38,53},24,blue);
-            hit({1270,239,239,53},Palette);
-            button(g,{1520,239,127,53},L"Сбросить",ResetTint);
-            const auto monitor=studio::Diameters::for_space(s);
-            auto size_slider=[&](int value,int action_id,float y,const wchar_t* name){
-                const int px=monitor.pixels(value);
-                slider(g,y,name,std::to_wstring(px)+L" px",action_id,static_cast<float>(px)/monitor.limit());
+            swprintf_s(hex, L"#%06X", rgb);
+            shape(g, {1270, 239, 239, 53}, color(0x333944), 10, color(0x4a515e));
+            shape(g, {1283, 250, 42, 31}, color(rgb), 6);
+            text(g, hex, {1336, 241, 129, 48}, 19);
+            text(g, L"…", {1462, 235, 38, 53}, 24, blue);
+            hit({1270, 239, 239, 53}, Palette);
+            button(g, {1520, 239, 127, 53}, L"Сбросить", ResetTint);
+            const auto monitor = studio::Diameters::for_space(s);
+            auto size_slider = [&](int value, int action_id, float y, const wchar_t* name) {
+                const int px = monitor.pixels(value);
+                slider(g, y, name, std::to_wstring(px) + L" px", action_id,
+                       static_cast<float>(px) / monitor.limit());
             };
-            size_slider(s.size,Size,328,L"В покое");
-            size_slider(s.expanded_size,OpenSize,421,L"В раскрытом виде");
+            size_slider(s.size, Size, 328, L"В покое");
+            size_slider(s.expanded_size, OpenSize, 421, L"В раскрытом виде");
             slider(g, 513, L"Прозрачность", std::to_wstring(s.transparency) + L"%", Opacity,
                    static_cast<float>(s.transparency) / 100);
             slider(g, 597, L"Размытие", std::to_wstring(s.blur) + L" px", Blur,
@@ -436,8 +494,9 @@ struct Editor {
         const float t = std::clamp((x - 1274) / 370, 0.f, 1.f);
         auto& s = model.current();
         if (id == Size)
-            s.size=studio::Diameters::for_space(s).dips(t);
-        if(id==OpenSize) s.expanded_size=studio::Diameters::for_space(s).dips(t);
+            s.size = studio::Diameters::for_space(s).dips(t);
+        if (id == OpenSize)
+            s.expanded_size = studio::Diameters::for_space(s).dips(t);
         if (id == Opacity)
             s.transparency = static_cast<int>(std::lround(t * 100));
         if (id == Blur)
@@ -468,7 +527,6 @@ struct Editor {
         if (index >= model.spaces.size())
             return;
         model.selected = index;
-
 
         status.clear();
         ensure_selected_visible();
@@ -578,7 +636,7 @@ struct Editor {
     void apply() {
         if (isolated) {
             status = L"Тест: изменения проверены";
-            model.originals=model.spaces;
+            model.originals = model.spaces;
             model.dirty = false;
             return;
         }
@@ -614,23 +672,24 @@ struct Editor {
             if (n < model.spaces.size()) {
                 select_space(n);
             }
-        } else if (id==Palette && !isolated) {
-            auto& current=model.current();
-            const auto rgb=tint_color(current.tint,current.custom_rgb);
+        } else if (id == Palette && !isolated) {
+            auto& current = model.current();
+            const auto rgb = tint_color(current.tint, current.custom_rgb);
             static COLORREF colors[16]{};
             CHOOSECOLORW dialog{sizeof(dialog)};
-            dialog.hwndOwner=window;
-            dialog.rgbResult=RGB(rgb>>16,(rgb>>8)&255,rgb&255);
-            dialog.lpCustColors=colors;
-            dialog.Flags=CC_FULLOPEN|CC_RGBINIT|CC_ANYCOLOR;
-            if(ChooseColorW(&dialog)){
-                current.custom_rgb=(GetRValue(dialog.rgbResult)<<16)|(GetGValue(dialog.rgbResult)<<8)|GetBValue(dialog.rgbResult);
-                model.dirty=true;
+            dialog.hwndOwner = window;
+            dialog.rgbResult = RGB(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+            dialog.lpCustColors = colors;
+            dialog.Flags = CC_FULLOPEN | CC_RGBINIT | CC_ANYCOLOR;
+            if (ChooseColorW(&dialog)) {
+                current.custom_rgb = (GetRValue(dialog.rgbResult) << 16) |
+                                     (GetGValue(dialog.rgbResult) << 8) | GetBValue(dialog.rgbResult);
+                model.dirty = true;
             }
-        } else if (id==ResetTint) {
-            model.current().custom_rgb=-1;
-            model.current().tint=0;
-            model.dirty=true;
+        } else if (id == ResetTint) {
+            model.current().custom_rgb = -1;
+            model.current().tint = 0;
+            model.dirty = true;
         } else if (id >= TabView && id <= TabMotion) {
             model.tab = id - TabView;
             status.clear();
@@ -675,11 +734,9 @@ struct Editor {
                 break;
             case Closed:
             case Expanded:
-                model.expanded = id == Expanded;
-                preview.set_expanded(model.expanded);
-                last_tick = GetTickCount64();
-                if (preview.needs_frame())
-                    SetTimer(window, 1, 16, nullptr);
+            case Simulate:
+                simulating = id == Simulate;
+                transition(id == Expanded);
                 break;
             case Ripple:
                 model.current().ripple = !model.current().ripple;
@@ -726,7 +783,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         RECT r{};
         GetClientRect(window, &r);
         if (r.right > 0 && r.bottom > 0) {
-            e->display(dc,r.right,r.bottom);
+            e->display(dc, r.right, r.bottom);
         }
         EndPaint(window, &ps);
         return 0;
@@ -759,10 +816,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_ENTERSIZEMOVE:
-        e->sizing=true;
+        e->sizing = true;
         return 0;
     case WM_EXITSIZEMOVE:
-        e->sizing=false;
+        e->sizing = false;
         e->invalidate();
         return 0;
     case WM_SIZE:
@@ -807,7 +864,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         const float x = static_cast<float>(GET_X_LPARAM(lp)) / e->sx,
                     y = static_cast<float>(GET_Y_LPARAM(lp)) / e->sy;
         const int id = e->action_at(x, y);
-        if (id == Size || id==OpenSize || id == Opacity || id == Blur || id == Duration) {
+        if (id == Size || id == OpenSize || id == Opacity || id == Blur || id == Duration) {
             e->dragging = id;
             SetCapture(window);
             e->set_slider(id, x);
@@ -815,7 +872,15 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             e->action(id);
         return 0;
     }
+    case WM_MOUSELEAVE:
+        e->hover_preview({-1, -1});
+        return 0;
     case WM_MOUSEMOVE:
+        if (e->simulating) {
+            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
+            TrackMouseEvent(&track);
+            e->hover_preview({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        }
         if (e->dragging)
             e->set_slider(e->dragging, static_cast<float>(GET_X_LPARAM(lp)) / e->sx);
         return 0;
@@ -889,30 +954,48 @@ bool save_snapshot(Editor& editor, const wchar_t* path) {
 }
 bool tests(Editor& e) {
     e.isolated = true;
-    HDC dc=CreateCompatibleDC(nullptr);
-    HBITMAP image=CreateBitmap(1720,1000,1,32,nullptr);
-    auto previous=SelectObject(dc,image);
-    e.display(dc,1200,680);
-    const auto full=e.paints;
-    e.sizing=true;
-    for(int i=1;i<=12;++i) e.display(dc,1200+i*20,680+i*8);
-    const bool reused=e.paints==full;
-    e.sizing=false;
-    e.display(dc,1440,776);
-    SelectObject(dc,previous);
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP image = CreateBitmap(1720, 1000, 1, 32, nullptr);
+    auto previous = SelectObject(dc, image);
+    e.display(dc, 1200, 680);
+    const auto full = e.paints;
+    e.sizing = true;
+    for (int i = 1; i <= 12; ++i)
+        e.display(dc, 1200 + i * 20, 680 + i * 8);
+    const bool reused = e.paints == full;
+    e.sizing = false;
+    e.display(dc, 1440, 776);
+    SelectObject(dc, previous);
     DeleteObject(image);
     DeleteDC(dc);
-    if(!full || !reused || e.paints!=full+1) return false;
+    if (!full || !reused || e.paints != full + 1)
+        return false;
     e.model = Model(studio::defaults());
-    if(e.model.phase(0)!=Phase::Applied) return false;
-    e.model.current().duration+=10;
-    if(e.model.phase(0)!=Phase::Modified || e.model.phase(1)!=Phase::Applied) return false;
-    e.model.current().duration-=10;
-    if(e.model.phase(0)!=Phase::Applied) return false;
+    e.action(Simulate);
+    (void)e.preview.advance(studio::drop::Motion::Seconds(2));
+    if (e.preview.progress() != 0)
+        return false;
+    e.hover_preview({static_cast<LONG>(782 * e.sx), static_cast<LONG>(487 * e.sy)});
+    (void)e.preview.advance(studio::drop::Motion::Seconds(.3));
+    const auto middle = e.preview.progress();
+    e.hover_preview({-1, -1});
+    (void)e.preview.advance(studio::drop::Motion::Seconds(.08));
+    if (middle <= 0 || e.preview.progress() >= middle || e.model.dirty)
+        return false;
+    e.action(Expanded);
+    if (e.model.phase(0) != Phase::Applied)
+        return false;
+    e.model.current().duration += 10;
+    if (e.model.phase(0) != Phase::Modified || e.model.phase(1) != Phase::Applied)
+        return false;
+    e.model.current().duration -= 10;
+    if (e.model.phase(0) != Phase::Applied)
+        return false;
     const auto original = e.model.spaces.size();
     e.status = L"stale";
     e.action(Add);
-    if(e.model.phase(e.model.selected)!=Phase::Draft || !e.model.originals.back().id.empty()) return false;
+    if (e.model.phase(e.model.selected) != Phase::Draft || !e.model.originals.back().id.empty())
+        return false;
     if (e.model.spaces.size() != original + 1 || !e.status.empty() || e.model.current().id.empty())
         return false;
     if (!e.model.rename(L"Тест") || e.model.rename(L"") || e.model.rename(L"   ") ||
@@ -943,7 +1026,7 @@ bool tests(Editor& e) {
     if (e.model.current().name == another_name)
         return false;
     e.action(Row + 2);
-    POINT context_point{static_cast<LONG>(300*e.sx), static_cast<LONG>(165*e.sy)};
+    POINT context_point{static_cast<LONG>(300 * e.sx), static_cast<LONG>(165 * e.sy)};
     ClientToScreen(e.window, &context_point);
     e.context_menu(context_point);
     if (e.model.selected != 0 || !e.key_action(VK_APPS, false, false) || !e.key_action(VK_F10, false, true))
@@ -962,17 +1045,20 @@ bool tests(Editor& e) {
     e.action(Eye + static_cast<int>(e.model.selected));
     if (e.model.current().visible)
         return false;
-    e.model.current().custom_rgb=0x336699;
+    e.model.current().custom_rgb = 0x336699;
     e.action(ResetTint);
     e.set_slider(Size, 1644);
-    if (e.model.current().custom_rgb!=-1 || e.model.current().tint != 0 || e.model.current().size != studio::Diameters::for_space(e.model.current()).dips(1.f))
+    if (e.model.current().custom_rgb != -1 || e.model.current().tint != 0 ||
+        e.model.current().size != studio::Diameters::for_space(e.model.current()).dips(1.f))
         return false;
-    const int closed=e.model.current().size;
-    e.set_slider(OpenSize,1459);
-    if(e.model.current().size!=closed || e.model.current().expanded_size==closed) return false;
-    const auto files=e.model.current().items;
+    const int closed = e.model.current().size;
+    e.set_slider(OpenSize, 1459);
+    if (e.model.current().size != closed || e.model.current().expanded_size == closed)
+        return false;
+    const auto files = e.model.current().items;
     e.action(TabMotion);
-    if(e.model.current().items!=files || e.model.tab!=TabMotion-TabView) return false;
+    if (e.model.current().items != files || e.model.tab != TabMotion - TabView)
+        return false;
     e.action(Closed);
     if (e.model.expanded)
         return false;
@@ -1015,7 +1101,7 @@ bool tests(Editor& e) {
     if (e.model.spaces.size() != 1 || e.model.current().id == final_id)
         return false;
     e.action(Apply);
-    return !e.model.dirty && e.model.phase(0)==Phase::Applied;
+    return !e.model.dirty && e.model.phase(0) == Phase::Applied;
 }
 } // namespace
 
@@ -1051,10 +1137,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
     {
         Editor editor(test || snapshot ? studio::defaults() : studio::load_spaces());
         std::error_code config_error;
-        if (!test && !snapshot && !std::filesystem::exists(studio::config_path(),config_error))
-            for(auto& initial:editor.model.originals) initial.id.clear();
+        if (!test && !snapshot && !std::filesystem::exists(studio::config_path(), config_error))
+            for (auto& initial : editor.model.originals)
+                initial.id.clear();
         if (snapshot) {
-            editor.model.spaces[1].blur+=1;
+            editor.model.spaces[1].blur += 1;
             editor.model.originals[2].id.clear();
         }
         if (snapshot)
