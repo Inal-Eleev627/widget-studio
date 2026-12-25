@@ -237,6 +237,7 @@ struct Editor {
             g.FillRectangle(&bg, area);
         }
         studio::Frame f;
+        f.notify = window;
         const float fit = std::min(774 * sy, 862 * sx);
         const float side = fit * std::min(1.f + .52f * (1.f - static_cast<float>(preview.progress())),
                                           model.current().size / 144.f);
@@ -609,6 +610,9 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     }
     case WM_ERASEBKGND:
         return 1;
+    case studio::icon_ready:
+        e->invalidate();
+        return 0;
     case WM_TIMER:
         if (wp == 1)
             e->tick();

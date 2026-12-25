@@ -256,6 +256,7 @@ void Widget::place() {
         render();
 }
 void Widget::render() {
+    frame.notify = window;
     frame.progress = static_cast<float>(motion.progress());
     frame.ripple = ripple;
     if (composed) {
@@ -447,6 +448,10 @@ void Widget::context(POINT point) {
 }
 LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
+    case studio::icon_ready:
+        if (!timer && frame.progress > 0)
+            render();
+        return 0;
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
     case WM_NCHITTEST: {
@@ -825,8 +830,7 @@ unsigned long long filetime_value(const FILETIME& time) {
 int idle_test(HINSTANCE instance) {
     App app(instance, true);
     studio::Space space;
-    space.name = L"Idle test";
-    space.items = {{L"Sample", L"", 0}};
+    space = studio::defaults().front();
     app.spaces = {space, space};
     if (!app.initialize() || app.widgets.size() != 2)
         return 30;
@@ -866,6 +870,8 @@ int idle_test(HINSTANCE instance) {
     const unsigned open_delta = app.widgets[1]->frames - open_frames;
     std::ostringstream report;
     report << "{\"mode\":\"hidden-native-windows\",\"duration_ms\":" << GetTickCount64() - start
+           << ",\"graphics\":\"" << (app.renderer.software() ? "WARP" : "hardware") << "\""
+           << ",\"dcomp\":" << (app.widgets[0]->composed && app.widgets[1]->composed)
            << ",\"cpu_ms\":" << static_cast<double>(cpu_100ns) / 10000.0
            << ",\"working_set_before\":" << memory_before.WorkingSetSize
            << ",\"working_set_after\":" << memory_after.WorkingSetSize

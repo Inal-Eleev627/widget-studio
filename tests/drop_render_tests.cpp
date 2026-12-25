@@ -25,5 +25,35 @@ int wmain(int argc, wchar_t** argv) {
         }
         DeleteObject(h);
     }
+    HWND recipient =
+        CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    studio::Space real;
+    if (!recipient || !studio::add_file(real, std::filesystem::absolute(argv[0]).wstring()))
+        return 4;
+    studio::Frame open{420, 1.f};
+    open.notify = recipient;
+    auto sample = [&]() {
+        HBITMAP image = renderer.draw(real, open);
+        BITMAP bitmap{};
+        if (!image || !GetObjectW(image, sizeof(bitmap), &bitmap))
+            return std::vector<BYTE>{};
+        const auto* data = static_cast<BYTE*>(bitmap.bmBits);
+        std::vector<BYTE> result(data, data + bitmap.bmWidthBytes * bitmap.bmHeight);
+        DeleteObject(image);
+        return result;
+    };
+    const auto pending = sample();
+    MSG msg{};
+    const auto start = GetTickCount64();
+    while (!PeekMessageW(&msg, recipient, studio::icon_ready, studio::icon_ready, PM_REMOVE)) {
+        if (GetTickCount64() - start > 5000)
+            return 5;
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_POSTMESSAGE);
+    }
+    const auto resolved = sample();
+    DestroyWindow(recipient);
+    if (pending.empty() || resolved.empty() || pending == resolved)
+        return 6;
+    std::printf("D3D11: %s\n", renderer.software() ? "WARP" : "hardware");
     return 0;
 }

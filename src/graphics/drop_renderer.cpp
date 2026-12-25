@@ -17,6 +17,10 @@
 #include <fstream>
 #include <stdexcept>
 #include <unordered_map>
+#include <thread>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include "drop_vs.h"
 #include "drop_ps.h"
 
@@ -69,6 +73,71 @@ struct Image {
     UINT w = 0, h = 0;
     std::vector<BYTE> pixels;
 };
+// Shell extensions can be slow. Only the UI thread touches D2D resources.
+class ShellIcons {
+    using Icon = std::unique_ptr<std::remove_pointer_t<HICON>, decltype(&DestroyIcon)>;
+    struct Request {
+        std::vector<HWND> listeners;
+        Icon icon{nullptr, DestroyIcon};
+        bool ready = false;
+    };
+    std::mutex mutex;
+    std::condition_variable_any available;
+    std::unordered_map<std::wstring, Request> requests;
+    std::deque<std::wstring> work;
+    std::jthread worker;
+    void process(std::stop_token stop) {
+        Apartment com;
+        while (!stop.stop_requested()) {
+            std::unique_lock lock(mutex);
+            if (!available.wait(lock, stop, [&] { return !work.empty(); }))
+                return;
+            auto path = std::move(work.front());
+            work.pop_front();
+            lock.unlock();
+            SHFILEINFOW data{};
+            SHGetFileInfoW(path.c_str(), 0, &data, sizeof(data), SHGFI_ICON | SHGFI_LARGEICON);
+            Icon image(data.hIcon, DestroyIcon);
+            lock.lock();
+            auto it = requests.find(path);
+            if (it == requests.end())
+                continue;
+            it->second.icon = std::move(image);
+            it->second.ready = true;
+            for (auto window : it->second.listeners)
+                PostMessageW(window, icon_ready, 0, 0);
+        }
+    }
+
+  public:
+    bool take(const std::wstring& path, HWND window, HICON& icon) {
+        std::lock_guard lock(mutex);
+        if (requests.size() >= max_items * max_spaces && !requests.contains(path))
+            return false;
+        auto [it, inserted] = requests.try_emplace(path);
+        auto& pending = it->second;
+        if (pending.ready) {
+            icon = pending.icon.release();
+            requests.erase(it);
+            return true;
+        }
+        auto& waiting = pending.listeners;
+        if (std::find(waiting.begin(), waiting.end(), window) == waiting.end())
+            waiting.push_back(window);
+        if (inserted) {
+            work.push_back(path);
+            if (!worker.joinable())
+                worker = std::jthread([this](std::stop_token stop) { process(stop); });
+            available.notify_one();
+        }
+        return false;
+    }
+    void clear() {
+        std::lock_guard lock(mutex);
+        requests.clear();
+        work.clear();
+    }
+};
 Image decode(IWICImagingFactory* codec, IWICBitmapSource* src, UINT limit = 2048) {
     UINT w, h;
     require(src->GetSize(&w, &h));
@@ -119,6 +188,8 @@ struct Renderer::Impl {
     ComPtr<IDWriteTextFormat> title, label, empty;
     ComPtr<ID2D1Bitmap> samples;
     std::unordered_map<std::wstring, ComPtr<ID2D1Bitmap>> icons;
+    ShellIcons shell;
+    bool software = false;
     int side = 0;
     bool desktop = false;
     float aspect = 1;
@@ -217,8 +288,10 @@ struct Renderer::Impl {
             return D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &level, 1,
                                      D3D11_SDK_VERSION, &device, nullptr, &context);
         };
-        if (FAILED(create(D3D_DRIVER_TYPE_HARDWARE)))
+        if (FAILED(create(D3D_DRIVER_TYPE_HARDWARE))) {
+            software = true;
             require(create(D3D_DRIVER_TYPE_WARP));
+        }
         require(device->CreateVertexShader(drop_vs, sizeof(drop_vs), nullptr, &vertex));
         require(device->CreatePixelShader(drop_ps, sizeof(drop_ps), nullptr, &pixel));
         D3D11_BUFFER_DESC cb{};
@@ -260,18 +333,20 @@ struct Renderer::Impl {
         require(D2D1CreateDevice(dxgi, nullptr, &d2d));
         return d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &canvas);
     }
-    ID2D1Bitmap* icon(const std::wstring& path) {
+    ID2D1Bitmap* icon(const std::wstring& path, HWND window) {
         auto it = icons.find(path);
         if (it != icons.end())
             return it->second.Get();
         if (icons.size() >= max_items * max_spaces)
             icons.clear();
         ComPtr<ID2D1Bitmap> image;
-        SHFILEINFOW data{};
-        if (SHGetFileInfoW(path.c_str(), 0, &data, sizeof(data), SHGFI_ICON | SHGFI_LARGEICON)) {
+        HICON handle{};
+        if (!window || !shell.take(path, window, handle))
+            return nullptr;
+        if (handle) {
             ComPtr<IWICBitmap> src;
-            auto hr = codec->CreateBitmapFromHICON(data.hIcon, &src);
-            DestroyIcon(data.hIcon);
+            auto hr = codec->CreateBitmapFromHICON(handle, &src);
+            DestroyIcon(handle);
             if (SUCCEEDED(hr))
                 image = bitmap(decode(codec.Get(), src.Get()));
         }
@@ -323,7 +398,7 @@ struct Renderer::Impl {
                 const auto from = D2D1::RectF(left, 0, left + 128, 96);
                 const auto to = D2D1::RectF(-64 * size, -48 * size, 64 * size, 48 * size);
                 canvas->DrawBitmap(samples.Get(), to, v.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, from);
-            } else if (auto* img = icon(item.path)) {
+            } else if (auto* img = icon(item.path, f.notify)) {
                 const auto bounds = D2D1::RectF(-41 * size, -41 * size, 41 * size, 41 * size);
                 canvas->DrawBitmap(img, bounds, v.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             } else
@@ -476,6 +551,7 @@ struct Renderer::Impl {
 
 Renderer::Renderer() = default;
 Renderer::~Renderer() = default;
+bool Renderer::software() const { return p && p->software; }
 void Renderer::detach(HWND window) {
     if (p)
         p->layers.erase(window);
@@ -498,6 +574,7 @@ void Renderer::reset_background() {
     if (p) {
         p->scene.Reset();
         p->icons.clear();
+        p->shell.clear();
     }
 }
 HBITMAP Renderer::draw(const Space& s, const Frame& f) {

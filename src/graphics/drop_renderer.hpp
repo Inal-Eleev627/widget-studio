@@ -4,6 +4,7 @@
 #include <memory>
 
 namespace studio {
+inline constexpr UINT icon_ready = WM_APP + 76;
 // Square canvas. Surface pixels are premultiplied BGRA, transparent outside water.
 // At scale 1, closed diameter = 0.35*side, expanded width = 0.95*side.
 struct Frame {
@@ -12,6 +13,7 @@ struct Frame {
     POINT hover = {-1,-1}; // local pixels
     float ripple = 1; // 0..1 normalized lifetime, 1 means none
     RECT backdrop = {}; // corresponding screen rect for desktop sampling, empty = preview
+    HWND notify = nullptr;
 };
 class Renderer {
 public:
@@ -22,6 +24,7 @@ public:
     bool present(HWND window, const Space& space, const Frame& frame);
     void detach(HWND window);
     void reset_background();
+    bool software() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> p;
