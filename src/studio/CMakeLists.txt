@@ -1,0 +1,7 @@
+add_executable(WidgetStudio WIN32 editor.cpp)
+studio_target(WidgetStudio)
+target_compile_definitions(WidgetStudio PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(WidgetStudio PRIVATE studio_graphics studio_core studio_drop gdiplus comdlg32 shell32 user32 gdi32 ole32)
+if(BUILD_TESTING)
+    add_test(NAME studio.editor COMMAND WidgetStudio --test)
+endif()

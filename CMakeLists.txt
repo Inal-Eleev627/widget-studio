@@ -23,6 +23,7 @@ if(WIN32)
     add_subdirectory(src/core)
     add_subdirectory(src/graphics)
     add_subdirectory(src/runtime)
+    add_subdirectory(src/studio)
 endif()
 
 if(BUILD_TESTING)
