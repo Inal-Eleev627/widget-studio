@@ -3,6 +3,7 @@
 #include "resize_cache.hpp"
 #include "numeric_value.hpp"
 #include "shape_pad.hpp"
+#include "shape_presets_panel.hpp"
 #include "title_panel.hpp"
 #include "core/diameters.hpp"
 #include "core/folder_drop.hpp"
@@ -56,6 +57,7 @@ enum Action {
     Duration,
     Palette,
     ResetTint,
+    ShapePresetFirst = 100,
     IconFirst = 120,
     Row = 200,
     Eye = 300
@@ -680,8 +682,11 @@ struct Editor {
             button(g, {1270, 196, 182, 50}, L"В покое", Closed, !edit_open);
             button(g, {1465, 196, 182, 50}, L"Раскрыто", Expanded, edit_open);
             if (model.tab == TabShape - TabView) {
-                text(g, L"Нарисуйте контур мышью", {1270, 269, 377, 33}, 20, ink, true);
-                pad.paint(g, outline(), {1270, 321, 377, 377});
+                text(g, L"Выберите или нарисуйте контур", {1270, 269, 377, 33}, 20, ink, true);
+                studio::paint_shape_presets(g, outline());
+                for (size_t i = 0; i < studio::shape_presets.size(); ++i)
+                    hit(studio::shape_preset_bounds(i), ShapePresetFirst + static_cast<int>(i));
+                pad.paint(g, outline(), {1270, 450, 377, 248});
                 text(g, L"Линия замкнётся автоматически.", {1270, 710, 377, 30}, 17, muted);
                 button(g, {1270, 756, 377, 49}, L"Вернуть форму капли", ResetShape);
             } else
@@ -921,7 +926,13 @@ struct Editor {
             model.current().tint = 0;
             model.dirty = true;
         } else if (id == ResetShape) {
+            pad.cancel();
             outline() = {};
+            model.dirty = true;
+        } else if (id >= ShapePresetFirst &&
+                   id < ShapePresetFirst + static_cast<int>(studio::shape_presets.size())) {
+            pad.cancel();
+            outline() = studio::make_shape_preset(studio::shape_presets[static_cast<size_t>(id - ShapePresetFirst)]);
             model.dirty = true;
         } else if (id >= TabView && id <= TabTitle) {
             model.tab = id - TabView;
@@ -1509,14 +1520,47 @@ bool tests(Editor& e) {
     if (!e.caption().visible || e.caption().x != 50)
         return false;
     e.action(TabShape);
+    Bitmap presetImage(1672, 941);
+    Graphics presetGraphics(&presetImage);
+    e.hits.clear();
+    e.paint(presetGraphics, 1672, 941);
+    for (size_t i = 0; i < studio::shape_presets.size(); ++i) {
+        const auto bounds = studio::shape_preset_bounds(i);
+        const int id = e.action_at(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+        if (id != ShapePresetFirst + static_cast<int>(i))
+            return false;
+        e.action(id);
+        if (studio::selected_shape_preset(e.outline()) != studio::shape_presets[i] ||
+            e.model.current().closed_shape.custom() || !e.model.dirty)
+            return false;
+        e.paint(presetGraphics, 1672, 941);
+        for (size_t j = 0; j < studio::shape_presets.size(); ++j) {
+            const auto card = studio::shape_preset_bounds(j);
+            Color fill;
+            if (presetImage.GetPixel(static_cast<INT>(card.X + 10), static_cast<INT>(card.Y + 20), &fill) != Ok ||
+                fill.GetValue() != (i == j ? Color(255, 43, 74, 96) : Color(255, 44, 51, 63)).GetValue())
+                return false;
+        }
+    }
+    const auto open_preset = e.outline();
+    e.action(Closed);
+    e.action(ShapePresetFirst);
+    if (studio::selected_shape_preset(e.outline()) != studio::ShapePreset::Circle ||
+        e.model.current().open_shape != open_preset)
+        return false;
+    e.action(ResetShape);
+    if (studio::selected_shape_preset(e.outline()) || e.model.current().open_shape != open_preset)
+        return false;
+    e.action(Expanded);
     Bitmap padImage(1672, 941);
     Graphics pg(&padImage);
-    e.pad.paint(pg, e.outline(), {1270, 321, 377, 377});
-    if (!e.pad.begin(1320, 382))
+    e.pad.paint(pg, e.outline(), {1270, 450, 377, 248});
+    if (!e.pad.begin(1320, 480))
         return false;
-    e.pad.move(1570, 390);
-    e.pad.move(1460, 630);
-    if (!e.pad.finish(e.outline()) || !e.model.current().open_shape.custom() ||
+    e.pad.move(1570, 488);
+    e.pad.move(1460, 670);
+    if (!e.pad.finish(e.outline()) || studio::selected_shape_preset(e.outline()) ||
+        !e.model.current().open_shape.custom() ||
         e.model.current().closed_shape.custom())
         return false;
     e.action(ResetShape);

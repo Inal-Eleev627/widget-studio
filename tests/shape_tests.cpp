@@ -1,4 +1,5 @@
 #include "core/shape.hpp"
+#include "core/shape_presets.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +30,37 @@ int main() {
     const Shape builtin;
     expect(!builtin.custom() && builtin.encode().empty(), "default shape uses the built-in contour");
     expect(Shape::decode(L"") == builtin, "empty settings preserve the built-in contour");
+    expect(!selected_shape_preset(builtin), "built-in contour has no geometric selection");
+    for (const auto preset : shape_presets) {
+        const auto shape = make_shape_preset(preset);
+        expect(shape.custom(), "each preset supplies 128 bounded radii");
+        expect(Shape::decode(shape.encode()) == shape, "preset round trip preserves geometry");
+        expect(selected_shape_preset(Shape::decode(shape.encode())) == preset,
+               "preset selection survives settings round trip");
+        auto drawn = shape;
+        drawn.radii[7] -= .001f;
+        expect(!selected_shape_preset(drawn), "a changed freehand contour clears preset selection");
+    }
+    const auto near = [](float a, float b) { return std::abs(a - b) < .00001f; };
+    const auto disc = make_shape_preset(ShapePreset::Circle);
+    expect(std::all_of(disc.radii.begin(), disc.radii.end(), [](float r) { return r == 1.f; }),
+           "circle has constant radius");
+    const auto square = make_shape_preset(ShapePreset::Square);
+    expect(near(square.radii[0], std::sqrt(.5f)) && near(square.radii[16], 1.f) &&
+               near(square.radii[32], square.radii[0]), "square has horizontal and vertical sides");
+    const auto diamond = make_shape_preset(ShapePreset::Diamond);
+    expect(near(diamond.radii[0], 1.f) && near(diamond.radii[16], std::sqrt(.5f)),
+           "diamond has vertices on the axes");
+    const auto triangle = make_shape_preset(ShapePreset::Triangle);
+    expect(near(triangle.radii[96], 1.f) && near(triangle.radii[32], .5f) &&
+               near(triangle.radii[0], 1.f / std::sqrt(3.f)),
+           "equilateral triangle has an upright vertex and a horizontal base");
+    const auto pentagon = make_shape_preset(ShapePreset::Pentagon);
+    expect(near(pentagon.radii[96], 1.f) && near(pentagon.radii[32], std::cos(3.141592653589793f / 5.f)),
+           "regular pentagon keeps the circumradius and apothem");
+    const auto hexagon = make_shape_preset(ShapePreset::Hexagon);
+    expect(near(hexagon.radii[96], 1.f) && near(hexagon.radii[0], std::sqrt(.75f)),
+           "regular hexagon keeps the circumradius and apothem");
 
     Shape profile;
     for (size_t i = 0; i < profile.radii.size(); ++i)

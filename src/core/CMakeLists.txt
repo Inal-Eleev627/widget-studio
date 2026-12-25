@@ -1,4 +1,4 @@
-add_library(studio_core STATIC spaces.cpp spaces.hpp title_style.hpp shape.hpp diameters.hpp shell_ops.cpp shell_ops.hpp folder_drop.cpp folder_drop.hpp)
+add_library(studio_core STATIC spaces.cpp spaces.hpp title_style.hpp shape.hpp shape_presets.hpp diameters.hpp shell_ops.cpp shell_ops.hpp folder_drop.cpp folder_drop.hpp)
 source_group("Windows Shell" FILES shell_ops.cpp shell_ops.hpp folder_drop.cpp folder_drop.hpp)
 target_include_directories(studio_core PUBLIC ..)
 target_compile_definitions(studio_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)

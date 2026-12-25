@@ -1,4 +1,5 @@
 #include "core/spaces.hpp"
+#include "core/shape_presets.hpp"
 #include <windows.h>
 #include <fstream>
 #include <iostream>
@@ -26,6 +27,19 @@ int main() {
                      (L"WidgetStudioTests-" + std::to_wstring(GetCurrentProcessId()));
     std::filesystem::create_directories(directory);
     const auto config = directory / L"spaces.ini";
+    for (size_t i = 0; i < studio::shape_presets.size(); ++i) {
+        auto presets = studio::defaults();
+        const auto closed = studio::shape_presets[i];
+        const auto open = studio::shape_presets[(i + 1) % studio::shape_presets.size()];
+        presets[0].closed_shape = studio::make_shape_preset(closed);
+        presets[0].open_shape = studio::make_shape_preset(open);
+        const auto preset_config = directory / L"presets.ini";
+        check(studio::save_spaces(presets, preset_config), "save independent pose presets");
+        const auto loaded = studio::load_spaces(preset_config);
+        check(studio::selected_shape_preset(loaded[0].closed_shape) == closed &&
+                  studio::selected_shape_preset(loaded[0].open_shape) == open,
+              "preset selection in both poses survives settings restart");
+    }
     check(studio::load_spaces(config).size() == 3, "missing config defaults");
     check(studio::save_spaces({}, config) && studio::load_spaces(config).empty(),
           "deleting the last space persists");
