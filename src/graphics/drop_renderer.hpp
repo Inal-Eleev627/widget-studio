@@ -19,6 +19,8 @@ public:
     ~Renderer();
     // Caller owns the returned HBITMAP (DeleteObject). No background outside drop.
     HBITMAP draw(const Space& space, const Frame& frame);
+    bool present(HWND window, const Space& space, const Frame& frame);
+    void detach(HWND window);
     void reset_background();
 private:
     struct Impl;

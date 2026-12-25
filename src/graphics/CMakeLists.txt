@@ -13,7 +13,7 @@ foreach(stage vs ps)
 endforeach()
 add_library(studio_graphics STATIC layout.cpp drop_renderer.cpp ${stages})
 target_include_directories(studio_graphics PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(studio_graphics PUBLIC studio_core d3d11 dxgi d2d1 dwrite windowscodecs gdi32)
+target_link_libraries(studio_graphics PUBLIC studio_core d3d11 dxgi d2d1 dwrite dcomp windowscodecs gdi32)
 add_custom_target(studio_assets ALL
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${PROJECT_SOURCE_DIR}/assets"
             "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/assets" VERBATIM)

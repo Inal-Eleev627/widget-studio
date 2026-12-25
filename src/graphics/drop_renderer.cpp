@@ -3,6 +3,8 @@
 #include "lights.hpp"
 #include "contour.hpp"
 #include <d3d11.h>
+#include <dcomp.h>
+#include <numbers>
 #include <d2d1_1.h>
 #include <dwrite.h>
 #include <shellapi.h>
@@ -100,6 +102,15 @@ struct Renderer::Impl {
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11ShaderResourceView> lut, scene;
     ComPtr<ID3D11Texture2D> target, stage;
+    struct Layer {
+        ComPtr<IDCompositionTarget> tree;
+        ComPtr<IDCompositionVisual> visual;
+        ComPtr<IDCompositionSurface> pixels;
+        int size = 0;
+        float spread = -1.f;
+    };
+    ComPtr<IDCompositionDevice> compositor;
+    std::unordered_map<HWND, Layer> layers;
     ComPtr<ID3D11RenderTargetView> view;
     ComPtr<ID2D1DeviceContext> canvas;
     ComPtr<ID2D1Bitmap1> surface;
@@ -177,10 +188,6 @@ struct Renderer::Impl {
         cfg.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         require(device->CreateTexture2D(&cfg, nullptr, &target));
         require(device->CreateRenderTargetView(target.Get(), nullptr, &view));
-        cfg.Usage = D3D11_USAGE_STAGING;
-        cfg.BindFlags = 0;
-        cfg.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        require(device->CreateTexture2D(&cfg, nullptr, &stage));
         ComPtr<IDXGISurface> dx;
         require(target.As(&dx));
         auto bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
@@ -364,7 +371,7 @@ struct Renderer::Impl {
         }
         return values;
     }
-    HBITMAP draw(const Space& s, const Frame& f) {
+    void paint(const Space& s, const Frame& f) {
         resize(f.side);
         background(f.backdrop.right > f.backdrop.left);
         const auto data = params(s, f);
@@ -385,6 +392,72 @@ struct Renderer::Impl {
         context->Draw(3, 0);
         context->OMSetRenderTargets(0, nullptr, nullptr);
         content(s, f);
+    }
+    void present(HWND window, const Space& s, const Frame& f) {
+        if (!compositor) {
+            ComPtr<IDXGIDevice> dxgi;
+            require(device.As(&dxgi));
+            require(DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&compositor)));
+        }
+        auto& layer = layers[window];
+        if (!layer.tree) {
+            require(compositor->CreateTargetForHwnd(window, TRUE, &layer.tree));
+            require(compositor->CreateVisual(&layer.visual));
+            require(layer.tree->SetRoot(layer.visual.Get()));
+        }
+        paint(s, f);
+        if (layer.size != side) {
+            layer.pixels.Reset();
+            require(compositor->CreateSurface(side, side, DXGI_FORMAT_B8G8R8A8_UNORM,
+                                              DXGI_ALPHA_MODE_PREMULTIPLIED, &layer.pixels));
+            require(layer.visual->SetContent(layer.pixels.Get()));
+            layer.size = side;
+            layer.spread = -1.f;
+        }
+        POINT offset{};
+        ComPtr<IDXGISurface> surface_update;
+        require(layer.pixels->BeginDraw(nullptr, IID_PPV_ARGS(&surface_update), &offset));
+        ComPtr<ID3D11Texture2D> destination;
+        const HRESULT result = surface_update.As(&destination);
+        if (SUCCEEDED(result))
+            context->CopySubresourceRegion(destination.Get(), 0, offset.x, offset.y, 0, target.Get(), 0,
+                                           nullptr);
+        destination.Reset();
+        surface_update.Reset();
+        require(layer.pixels->EndDraw());
+        require(result);
+        require(compositor->Commit());
+
+        // Transparent corners must pass input through to Explorer, even across processes.
+        const float spread = water::spread(f.progress);
+        if (layer.spread == spread)
+            return;
+        POINT outline[128]{};
+        for (int i = 0; i < 128; ++i) {
+            const float a = i * (std::numbers::pi_v<float> / 64.f);
+            const float r = std::lerp(water::rest[i], water::open[i], spread) * side / 800.f + 1;
+            outline[i] = {std::lround(side * .5f + std::cos(a) * r),
+                          std::lround(side * .5f + std::sin(a) * r)};
+        }
+        HRGN region = CreatePolygonRgn(outline, 128, WINDING);
+        if (!region || !SetWindowRgn(window, region, TRUE)) {
+            if (region)
+                DeleteObject(region);
+            throw E_FAIL;
+        }
+        layer.spread = spread;
+    }
+    HBITMAP draw(const Space& s, const Frame& f) {
+        paint(s, f);
+        if (!stage) {
+            D3D11_TEXTURE2D_DESC cfg{};
+            target->GetDesc(&cfg);
+            cfg.Usage = D3D11_USAGE_STAGING;
+            cfg.BindFlags = 0;
+            cfg.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            require(device->CreateTexture2D(&cfg, nullptr, &stage));
+        }
+        D3D11_MAPPED_SUBRESOURCE mapped{};
         context->CopyResource(stage.Get(), target.Get());
         require(context->Map(stage.Get(), 0, D3D11_MAP_READ, 0, &mapped));
         BITMAPINFO b{};
@@ -403,6 +476,24 @@ struct Renderer::Impl {
 
 Renderer::Renderer() = default;
 Renderer::~Renderer() = default;
+void Renderer::detach(HWND window) {
+    if (p)
+        p->layers.erase(window);
+}
+bool Renderer::present(HWND window, const Space& space, const Frame& frame) {
+    if (!window || frame.side <= 0 || frame.side > 8192)
+        return false;
+    try {
+        if (!p)
+            p = std::make_unique<Impl>();
+        p->present(window, space, frame);
+        return true;
+    } catch (HRESULT hr) {
+        std::fwprintf(stderr, L"DirectComposition failed (0x%08lX)\n", static_cast<unsigned long>(hr));
+        detach(window);
+        return false;
+    }
+}
 void Renderer::reset_background() {
     if (p) {
         p->scene.Reset();

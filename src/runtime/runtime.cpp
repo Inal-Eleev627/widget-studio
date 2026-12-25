@@ -134,6 +134,7 @@ struct Widget {
     Clock::time_point last_tick = Clock::now();
     float ripple = 1.0F;
     bool timer = false, grace = false, tracking = false, hovered = false;
+    bool composed = true;
     bool pressed = false, moving = false;
     int pressed_item = -1;
     POINT press_screen{}, origin{};
@@ -187,6 +188,7 @@ struct App {
 Widget::Widget(App& owner, studio::Space value, size_t position)
     : app(owner), space(std::move(value)), index(position) {}
 Widget::~Widget() {
+    app.renderer.detach(window);
     if (target) {
         RevokeDragDrop(window);
         target->Release();
@@ -198,7 +200,7 @@ bool Widget::create() {
     DWORD style = WS_POPUP;
     if (app.desktop)
         style = WS_CHILD;
-    window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, widget_class,
+    window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, widget_class,
                              space.name.c_str(), style, 0, 0, 1, 1, app.desktop, nullptr, app.instance, this);
     if (!window)
         return false;
@@ -256,6 +258,17 @@ void Widget::place() {
 void Widget::render() {
     frame.progress = static_cast<float>(motion.progress());
     frame.ripple = ripple;
+    if (composed) {
+        if (app.renderer.present(window, space, frame)) {
+            ++frames;
+            return;
+        }
+        composed = false;
+        SetWindowRgn(window, nullptr, FALSE);
+        auto style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+        SetWindowLongPtrW(window, GWL_EXSTYLE,
+                          (style & ~static_cast<LONG_PTR>(WS_EX_NOREDIRECTIONBITMAP)) | WS_EX_LAYERED);
+    }
     HBITMAP bitmap = app.renderer.draw(space, frame);
     if (!bitmap)
         return;
@@ -285,12 +298,15 @@ void Widget::enter(POINT point) {
         KillTimer(window, leave_timer);
         grace = false;
     }
+    const int old_item = studio::item_at(space, frame, frame.hover);
     frame.hover = point;
     if (!hovered) {
         hovered = true;
         motion.set_expanded(true);
         if (space.ripple)
             ripple = 0.0F;
+        render();
+    } else if (!timer && old_item != studio::item_at(space, frame, point)) {
         render();
     }
     animate();
@@ -709,7 +725,7 @@ int test_desktop(HINSTANCE instance) {
             return 43;
         widget->enter({widget->frame.side / 2, widget->frame.side / 2});
         widget->advance(2.);
-        if (widget->frames < 3 || widget->timer)
+        if (!widget->composed || widget->frames < 3 || widget->timer)
             return 44;
     }
     return 0;
@@ -728,6 +744,13 @@ int test_runtime(HINSTANCE instance) {
     const unsigned idle_frames = widget.frames, other_frames = other.frames;
     if (!idle_frames || !other_frames || IsWindowVisible(widget.window))
         return 11;
+    HRGN bounds_region = CreateRectRgn(0, 0, 0, 0);
+    const bool region_ok = GetWindowRgn(widget.window, bounds_region) != ERROR &&
+                           !PtInRegion(bounds_region, 1, 1) &&
+                           PtInRegion(bounds_region, widget.frame.side / 2, widget.frame.side / 2);
+    DeleteObject(bounds_region);
+    if (!region_ok || !(GetWindowLongPtrW(widget.window, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP))
+        return 16;
     SendMessageW(widget.window, WM_TIMER, animation_timer, 0);
     if (widget.timer || widget.frames != idle_frames)
         return 2;
