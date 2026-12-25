@@ -1,5 +1,6 @@
 #include "core/spaces.hpp"
 #include "platform/app_icon.hpp"
+#include "platform/frame_pacer.hpp"
 #include "core/shell_ops.hpp"
 #include "core/folder_drop.hpp"
 #include "selection.hpp"
@@ -90,6 +91,7 @@ struct Widget {
     Clock::time_point last_tick = Clock::now();
     float ripple = 1.0F;
     bool timer = false, grace = false, tracking = false, hovered = false;
+    studio::FramePacer pacer;
     bool composed = true;
     bool pressed = false, moving = false, arranging = false;
     void place_items(POINT point);
@@ -147,6 +149,7 @@ struct App {
 Widget::Widget(App& owner, studio::Space value, size_t position)
     : app(owner), space(std::move(value)), index(position) {}
 Widget::~Widget() {
+    pacer.stop();
     app.renderer.detach(window);
     if (edit)
         DestroyWindow(edit);
@@ -273,7 +276,7 @@ void Widget::animate() {
     if (timer || (!motion.needs_frame() && ripple >= 1.0F))
         return;
     last_tick = Clock::now();
-    timer = SetTimer(window, animation_timer, 16, nullptr) != 0;
+    timer = pacer.start(window);
 }
 void Widget::enter(POINT point) {
     if (grace) {
@@ -306,7 +309,7 @@ void Widget::advance(double elapsed) {
     if (changed || ripple != old_ripple)
         render();
     if (!motion.needs_frame() && ripple >= 1.0F && timer) {
-        KillTimer(window, animation_timer);
+        pacer.stop();
         timer = false;
     }
 }
@@ -914,6 +917,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
                 resume_hover();
         }
         return 0;
+    case studio::animation_frame:
     case WM_TIMER:
         if (wparam == 3) {
             if (!busy && !pressed && !edit && !target.active()) {
@@ -922,11 +926,14 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
             }
             return 0;
         }
-        if (wparam == animation_timer && timer) {
+        if ((message == studio::animation_frame || wparam == studio::animation_frame ||
+             wparam == animation_timer) && timer) {
             const auto now = Clock::now();
             const double elapsed = std::chrono::duration<double>(now - last_tick).count();
             last_tick = now;
             advance(elapsed);
+            if (timer)
+                pacer.schedule();
         } else if (wparam == leave_timer && grace) {
             KillTimer(window, leave_timer);
             grace = false;
@@ -954,6 +961,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         render();
         return 0;
     case WM_DISPLAYCHANGE:
+        pacer.refresh();
         place();
         app.renderer.reset_background();
         render();
@@ -971,7 +979,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     }
     case WM_DESTROY:
-        KillTimer(window, animation_timer);
+        pacer.stop();
         KillTimer(window, leave_timer);
         timer = grace = false;
         return 0;
@@ -1126,6 +1134,8 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
         if (message == WM_SETTINGCHANGE || message == WM_DISPLAYCHANGE) {
             app->renderer.reset_background();
             for (const auto& widget : app->widgets) {
+                if (message == WM_DISPLAYCHANGE)
+                    widget->pacer.refresh();
                 widget->place();
                 widget->render();
             }

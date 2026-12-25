@@ -1,4 +1,5 @@
 #include "widgets/drop/motion.hpp"
+#include "platform/frame_cadence.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -72,6 +73,26 @@ void frame_rate_independence() {
     require(!m.needs_frame(), "cancelling a pending close keeps the widget idle");
 }
 
+void refresh_cadence() {
+    studio::FrameCadence cadence;
+    for (double hz : {60.0, 120.0, 165.0, 60000.0 / 1001.0}) {
+        cadence.reset(10.0, hz);
+        require(near(cadence.next(), 10.0 + 1.0 / hz), "first frame follows monitor refresh");
+        for (int i = 1; i < 1000; ++i)
+            cadence.advance(cadence.next());
+        require(near(cadence.next(), 10.0 + 1000.0 / hz), "fractional refresh does not drift");
+        const double delayed = cadence.next() + .2;
+        cadence.advance(delayed);
+        require(cadence.next() > delayed,
+                "slow rendering skips missed frames instead of catch-up bursts");
+    }
+    cadence.reset(0, 0);
+    require(near(cadence.next(), 1.0 / 60), "unknown refresh falls back to 60 Hz");
+    cadence.reset(0, 165);
+    cadence.reset(.25, 120);
+    require(near(cadence.next(), .25 + 1.0 / 120), "monitor changes replace cadence");
+}
+
 } // namespace
 
 int main() {
@@ -79,4 +100,5 @@ int main() {
     reverse_without_jumps();
     independent_instances();
     frame_rate_independence();
+    refresh_cadence();
 }

@@ -1,6 +1,7 @@
 #include "core/spaces.hpp"
 #include "startup.hpp"
 #include "platform/app_icon.hpp"
+#include "platform/frame_pacer.hpp"
 #include "resize_cache.hpp"
 #include "numeric_value.hpp"
 #include "shape_pad.hpp"
@@ -18,6 +19,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -189,19 +191,22 @@ struct Editor {
     bool isolated = false;
     studio::FolderWatch folder_watch;
     studio::drop::Motion preview;
-    ULONGLONG last_tick = 0;
+    studio::FramePacer pacer;
+    std::chrono::steady_clock::time_point last_tick = std::chrono::steady_clock::now();
     void tick() {
         if (model.spaces.empty()) {
-            KillTimer(window, 1);
+            pacer.stop();
             return;
         }
-        const auto now = GetTickCount64();
-        const double elapsed = static_cast<double>(now - last_tick) / 1000.;
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsed = std::chrono::duration<double>(now - last_tick).count();
         last_tick = now;
         if (preview.advance(studio::drop::Motion::Seconds(elapsed * 840 / model.current().duration)))
             invalidate();
         if (!preview.needs_frame())
-            KillTimer(window, 1);
+            pacer.stop();
+        else
+            pacer.schedule();
     }
     explicit Editor(studio::Spaces spaces) : model(std::move(spaces)) {
         preview.set_expanded(true);
@@ -508,9 +513,11 @@ struct Editor {
     void transition(bool expanded) {
         model.expanded = expanded;
         preview.set_expanded(expanded);
-        last_tick = GetTickCount64();
+        last_tick = std::chrono::steady_clock::now();
         if (preview.needs_frame())
-            SetTimer(window, 1, 16, nullptr);
+            pacer.start(window);
+        else
+            pacer.stop();
         invalidate();
     }
     void wheel_preview(POINT client, int delta) {
@@ -1154,8 +1161,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     case studio::icon_ready:
         e->invalidate();
         return 0;
+    case studio::animation_frame:
     case WM_TIMER:
-        if (wp == 1)
+        if ((message == studio::animation_frame || wp == studio::animation_frame || wp == 1) &&
+            e->pacer.active())
             e->tick();
         return 0;
     case studio::reload_message:
@@ -1198,6 +1207,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                      SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
+    case WM_DISPLAYCHANGE:
+        e->pacer.refresh();
+        e->invalidate();
+        return 0;
     case WM_NCHITTEST: {
         const LRESULT standard = DefWindowProcW(window, message, wp, lp);
         if (standard != HTCLIENT)
@@ -1355,6 +1368,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         DestroyWindow(window);
         return 0;
     case WM_DESTROY:
+        e->pacer.stop();
         e->finish_numeric(false);
         e->folder_watch.reset();
         PostQuitMessage(0);
