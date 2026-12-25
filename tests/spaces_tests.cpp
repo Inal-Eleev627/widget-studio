@@ -48,6 +48,45 @@ int main() {
               "preset selection in both poses survives settings restart");
     }
     check(studio::load_spaces(config).size() == 3, "missing config defaults");
+    {
+        studio::Space sorted;
+        const auto base = studio::space_folder(sorted, config);
+        std::filesystem::create_directories(base);
+        std::ofstream(base / L"a10.txt") << "123";
+        std::ofstream(base / L"a2.txt") << "1";
+        const auto sorted_config = directory / L"sorted.ini";
+        check(studio::save_spaces({sorted}, sorted_config) &&
+                  WritePrivateProfileStringW(L"space.0", L"sortBy", L"1", sorted_config.c_str()),
+              "configure natural order");
+        sorted = studio::load_spaces(sorted_config).at(0);
+        check(sorted.items.size() == 2 && sorted.items[0].path == (base / L"a2.txt").wstring(),
+              "natural name sort");
+        sorted.items.front().placement = {150, 220, true};
+        studio::sort_items(sorted, studio::SortBy::Size, true);
+        check(sorted.items.front().path == (base / L"a10.txt").wstring() &&
+                  sorted.items.back().placement == studio::Placement{},
+              "sort clears manual layout");
+        std::ofstream(base / L"b.bin") << "123456";
+        check(studio::refresh_folder(sorted, sorted_config) &&
+                  sorted.items.front().path == (base / L"b.bin").wstring(),
+              "new files join the sorted list");
+        check(studio::save_spaces({sorted}, sorted_config) &&
+                  studio::load_spaces(sorted_config).at(0) == sorted,
+              "sort direction persists");
+        std::ofstream(base / L"a2.txt") << "123456789";
+        check(studio::refresh_folder(sorted, sorted_config) &&
+                  sorted.items.front().path == (base / L"a2.txt").wstring(),
+              "size updates reorder existing files");
+        studio::sort_items(sorted, studio::SortBy::Type, false);
+        check(sorted.items.front().path == (base / L"b.bin").wstring(), "extension sort");
+        std::filesystem::last_write_time(base / L"a10.txt", std::filesystem::file_time_type::clock::now() -
+                                                                std::chrono::hours(2));
+        studio::sort_items(sorted, studio::SortBy::Modified, false);
+        check(sorted.items.front().path == (base / L"a10.txt").wstring(), "date sort");
+        std::filesystem::create_directory(base / L"z");
+        studio::refresh_folder(sorted, sorted_config);
+        check(sorted.items.front().path == (base / L"z").wstring(), "folders first");
+    }
     check(studio::save_spaces({}, config) && studio::load_spaces(config).empty(),
           "deleting the last space persists");
     spaces[0].name = L"  Тест 漢字 = [\"цитата\"]  ";

@@ -21,6 +21,7 @@ struct Item {
     bool operator==(const Item&) const = default;
 };
 enum class IconMode { Desktop, Small, Medium, Large, Adaptive };
+enum class SortBy { Manual, Name, Size, Type, Modified };
 int desktop_icon_size();
 struct Space {
     IconMode icon_mode = IconMode::Desktop;
@@ -41,9 +42,15 @@ struct Space {
     std::wstring id = new_space_id();
     std::filesystem::path desktop_folder;
     bool originally_hidden = false;
+    std::filesystem::path restore_path;
+    std::filesystem::path storage_volume; // Empty selects the profile-local store.
+    bool converted() const { return !restore_path.empty() || !desktop_folder.empty(); }
+    SortBy sort_by = SortBy::Manual;
+    bool descending = false;
     bool operator==(const Space&) const = default;
 };
 bool same_item(const Item& a, const Item& b);
+void sort_items(Space& space, SortBy by, bool descending);
 using Spaces = std::vector<Space>;
 inline constexpr int max_items = 1024;
 inline constexpr int max_spaces = 16;

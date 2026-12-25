@@ -43,6 +43,7 @@ enum Action {
     Rename,
     Duplicate,
     Remove,
+    Restore,
     Apply,
     Help,
     Russian,
@@ -123,6 +124,8 @@ struct Model {
         } while (name_exists(copy.name));
         copy.id = studio::new_space_id();
         copy.desktop_folder.clear();
+        copy.restore_path.clear();
+        copy.storage_volume.clear();
         copy.originally_hidden = false;
         copy.x = copy.y = -1;
         append(std::move(copy));
@@ -143,7 +146,7 @@ struct Model {
     bool remove() {
         if (spaces.empty())
             return false;
-        if (!current().desktop_folder.empty())
+        if (current().converted())
             removed.push_back(current().id);
         spaces.erase(spaces.begin() + static_cast<std::ptrdiff_t>(selected));
         originals.erase(originals.begin() + static_cast<std::ptrdiff_t>(selected));
@@ -165,15 +168,25 @@ struct Model {
         return true;
     }
     bool preserve_positions(const studio::Spaces& latest) {
+        // Restoring a folder from the runtime removes the applied record. A stale
+        // editor must not recreate it when saving another widget's draft.
+        for (size_t i = spaces.size(); i-- > 0;) {
+            if (originals[i].id.empty() || std::any_of(latest.begin(), latest.end(),
+                                                       [&](const auto& s) { return s.id == spaces[i].id; }))
+                continue;
+            spaces.erase(spaces.begin() + static_cast<std::ptrdiff_t>(i));
+            originals.erase(originals.begin() + static_cast<std::ptrdiff_t>(i));
+            if (selected > i || (selected && selected == spaces.size()))
+                --selected;
+        }
         // A separate Explorer command can create an applied space while drafts are open.
-        if (!dirty && !latest.empty() && !latest.front().desktop_folder.empty() &&
+        if (!dirty && !latest.empty() && latest.front().converted() &&
             std::all_of(originals.begin(), originals.end(), [](const auto& s) { return s.id.empty(); })) {
             originals = spaces = latest;
             selected = 0;
         }
         for (const auto& added : latest) {
-            if (added.desktop_folder.empty() ||
-                std::find(removed.begin(), removed.end(), added.id) != removed.end() ||
+            if (!added.converted() || std::find(removed.begin(), removed.end(), added.id) != removed.end() ||
                 std::any_of(spaces.begin(), spaces.end(), [&](const auto& s) { return s.id == added.id; }))
                 continue;
             if (spaces.size() >= studio::max_spaces)
@@ -189,7 +202,13 @@ struct Model {
                                             [&](const auto& saved) { return saved.id == spaces[i].id; });
             if (found == latest.end())
                 continue;
-            if (!found->desktop_folder.empty()) {
+            spaces[i].sort_by = originals[i].sort_by = found->sort_by;
+            spaces[i].descending = originals[i].descending = found->descending;
+            spaces[i].restore_path = originals[i].restore_path = found->restore_path;
+            spaces[i].storage_volume = originals[i].storage_volume = found->storage_volume;
+            spaces[i].desktop_folder = originals[i].desktop_folder = found->desktop_folder;
+            spaces[i].originally_hidden = originals[i].originally_hidden = found->originally_hidden;
+            if (found->converted()) {
                 if (spaces[i].visible == originals[i].visible)
                     spaces[i].visible = found->visible;
                 originals[i].visible = found->visible;
@@ -893,6 +912,8 @@ struct Editor {
         AppendMenuW(menu, MF_STRING, Rename, studio::ui::rename());
         AppendMenuW(menu, MF_STRING | (model.spaces.size() >= studio::max_spaces ? MF_GRAYED : 0), Duplicate,
                     studio::ui::duplicate());
+        if (model.phase(model.selected) != Phase::Draft)
+            AppendMenuW(menu, MF_STRING, Restore, studio::ui::restore_folder());
         AppendMenuW(menu, MF_STRING, Remove, studio::ui::remove());
         SetForegroundWindow(window);
         const UINT command =
@@ -970,9 +991,29 @@ struct Editor {
             status = studio::ui::save_error();
             return;
         }
-        if (!model.preserve_positions(studio::load_spaces())) {
+        std::error_code error;
+        const auto config = studio::config_path();
+        const bool exists = std::filesystem::exists(config, error);
+        bool loaded = false;
+        const auto latest = studio::load_spaces(config, &loaded);
+        if (error || (exists && !loaded)) {
+            status = studio::ui::save_error();
+            return;
+        }
+        if (!model.preserve_positions(latest)) {
             status = studio::ui::space_limit();
             return;
+        }
+        const auto volume = studio::storage_volume(studio::desktop_paths().personal, config);
+        for (size_t i = 0; i < model.spaces.size(); ++i) {
+            if (!model.originals[i].id.empty() || volume.empty())
+                continue;
+            auto& space = model.spaces[i];
+            space.storage_volume = volume;
+            if (!studio::prepare_storage(studio::space_folder(space).parent_path())) {
+                status = studio::ui::storage_error();
+                return;
+            }
         }
         if (!studio::save_spaces(model.spaces)) {
             status = studio::ui::save_error();
@@ -1068,6 +1109,14 @@ struct Editor {
                     watch_current();
                 } else
                     status = studio::ui::space_limit();
+                break;
+            case Restore:
+                if (!isolated && model.phase(model.selected) != Phase::Draft &&
+                    studio::confirm_restore(window, model.originals[model.selected])) {
+                    PostMessageW(window, studio::reload_message, 0, 0);
+                    if (const auto runtime = FindWindowW(studio::runtime_class, nullptr))
+                        PostMessageW(runtime, studio::reload_message, 0, 0);
+                }
                 break;
             case Remove: {
                 const auto folder = studio::space_folder(model.current());
@@ -1211,8 +1260,21 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     case studio::reload_message:
         if (!e->isolated) {
-            if (!e->model.preserve_positions(studio::load_spaces()))
+            bool loaded = false;
+            const auto latest = studio::load_spaces(studio::config_path(), &loaded);
+            if (!loaded)
+                return 0;
+            if (!e->model.spaces.empty() &&
+                std::none_of(latest.begin(), latest.end(),
+                             [&](const auto& s) { return s.id == e->model.current().id; }) &&
+                e->model.phase(e->model.selected) != Phase::Draft) {
+                e->cancel_rename();
+                e->finish_numeric();
+            }
+            if (!e->model.preserve_positions(latest))
                 e->status = studio::ui::space_limit();
+            e->folder_watch.reset();
+            e->ensure_selected_visible();
             e->watch_current();
             e->invalidate();
         }
@@ -1545,10 +1607,17 @@ bool numeric_tests(Editor& e) {
 bool tests(Editor& e) {
     {
         Model drafts(studio::defaults());
+        for (auto& initial : drafts.originals)
+            initial.id.clear();
         drafts.rename(L"Pending");
         studio::Space converted;
         converted.desktop_folder = L"C:\\Desktop\\Games";
         const studio::Spaces applied{converted};
+        Model restored(applied);
+        restored.add();
+        if (!restored.preserve_positions({}) || restored.spaces.size() != 1 || restored.selected != 0 ||
+            restored.phase(0) != Phase::Draft)
+            return false;
         if (!drafts.preserve_positions(applied) || drafts.current().name != L"Pending" ||
             drafts.spaces.size() != 4 || drafts.phase(3) != Phase::Applied || !drafts.dirty)
             return false;
@@ -1810,25 +1879,12 @@ bool tests(Editor& e) {
 const wchar_t* convert_from_explorer(const std::filesystem::path& source) {
     if (!studio::valid_package())
         return studio::ui::package_error();
-    using studio::Conversion;
-    switch (studio::convert_folder(source, studio::desktop_paths(), studio::config_path())) {
-    case Conversion::Done:
-        if (const auto editor = FindWindowW(studio::studio_class, nullptr))
-            PostMessageW(editor, studio::reload_message, 0, 0);
-        return studio::launch_peer(true) ? nullptr : studio::ui::startup_error();
-    case Conversion::Collision:
-        return studio::ui::folder_collision();
-    case Conversion::Capacity:
-        return studio::ui::space_limit();
-    case Conversion::MoveFailed:
-        return studio::ui::folder_move_error();
-    case Conversion::LeftOnDesktop:
-        return studio::ui::folder_recovery();
-    case Conversion::SaveFailed:
-        return studio::ui::save_error();
-    default:
-        return studio::ui::folder_invalid();
-    }
+    const auto result = studio::convert_folder(source, studio::desktop_paths(), studio::config_path());
+    if (const auto error = studio::conversion_error(result))
+        return error;
+    if (const auto editor = FindWindowW(studio::studio_class, nullptr))
+        PostMessageW(editor, studio::reload_message, 0, 0);
+    return studio::launch_peer(true) ? nullptr : studio::ui::startup_error();
 }
 } // namespace
 

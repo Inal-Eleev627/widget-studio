@@ -106,13 +106,29 @@ inline constexpr Text folder_menu_error{L"Не удалось добавить �
                                         L"Could not add the File Explorer command"};
 inline constexpr Text folder_invalid{L"Выберите обычную папку с доступом на чтение и запись.",
                                      L"Choose a regular folder with read and write access."};
+inline constexpr Text sort_menu{L"Сортировка", L"Sort by"};
+inline constexpr Text storage_error{L"Не удалось создать каталог пространства. Исходная папка осталась на месте.",
+                                    L"Could not create space storage. The original folder is still in place."};
+inline constexpr Text sort_name{L"Имя", L"Name"};
+inline constexpr Text sort_size{L"Размер", L"Size"};
+inline constexpr Text sort_type{L"Тип элемента", L"Item type"};
+inline constexpr Text sort_modified{L"Дата изменения", L"Date modified"};
+inline constexpr Text ascending{L"По возрастанию",L"Ascending"};
+inline constexpr Text descending{L"По убыванию",L"Descending"};
+inline constexpr Text manual_order{L"Ручной порядок",L"Manual order"};
+inline constexpr Text restore_folder{L"Восстановить папку…",L"Restore folder…"};
+inline constexpr Text migrate_folder{L"Перенести папку в пространство",L"Move folder into space"};
+inline constexpr Text confirm_restore{L"Вернуть текущие файлы в папку и убрать пространство?\n\n",
+                                     L"Return current files to this folder and remove the space?\n\n"};
+inline constexpr Text restore_name_error{L"Задайте пространству допустимое имя папки и примените изменения.",
+                                        L"Choose a valid folder name for the space and apply the changes."};
 inline constexpr Text folder_collision{
-    L"На рабочем столе уже есть объект с таким именем. Переименуйте папку и повторите попытку.",
-    L"An item with that name already exists on the desktop. Rename the folder and try again."};
-inline constexpr Text folder_move_error{L"Не удалось переместить папку на рабочий стол.",
-                                         L"Could not move the folder to the desktop."};
-inline constexpr Text folder_recovery{L"Пространство не сохранено. Папка осталась на рабочем столе.",
-                                       L"The space could not be saved. The folder is on the desktop."};
+    L"Это имя уже занято. Переименуйте существующий объект и повторите попытку.",
+    L"This name is already in use. Rename the existing item and try again."};
+inline constexpr Text folder_move_error{L"Не удалось переместить папку. Проверьте путь, права доступа и открытые файлы.",
+                                         L"Could not move the folder. Check the path, permissions and open files."};
+inline constexpr Text folder_recovery{L"Перенос прерван. Проверьте исходную папку и папку пространства перед повтором.",
+                                       L"Transfer interrupted. Check the source and space folders before retrying."};
 inline constexpr Text package_error{
     L"Распакуйте архив целиком в новую папку. Проверьте, что WidgetStudio.exe и WidgetRuntime.exe одной версии.",
     L"Extract the complete archive to a new folder. Check that WidgetStudio.exe and WidgetRuntime.exe have the same version."};
@@ -157,11 +173,13 @@ inline constexpr Text preference_error{L"Не удалось сохранить 
 inline constexpr Text help_body{
     L"Чтобы создать каплю из папки, щёлкните папку правой кнопкой и выберите преобразование в пространство. "
     L"В Windows 11 откройте «Показать дополнительные параметры».\n\n"
+    L"Правой кнопкой по воде откройте «Сортировка» или «Восстановить папку».\n\n"
     L"Щёлкните по числу, чтобы ввести значение. Enter подтверждает ввод, Esc отменяет.\n\nНаведите курсор на "
     L"каплю и прокрутите колесо, чтобы увидеть остальные файлы.\nЗа пузырёк сверху можно переместить "
     L"свёрнутую каплю.\n\nF2 — переименовать\nCtrl+D — дублировать\nDelete — удалить\nShift+F10 — меню "
     L"пространства\nCtrl+S — применить изменения",
     L"Right-click a folder in Explorer to convert it to a space. On Windows 11, choose Show more options.\n\n"
+    L"Right-click the water for Sort by or Restore folder.\n\n"
     L"Click a number to enter a value. Press Enter to confirm or Esc to cancel.\n\nHover over the drop and "
     L"use the mouse wheel to see more files.\nDrag the bubble at the top to move a collapsed drop.\n\nF2 — "
     L"Rename\nCtrl+D — Duplicate\nDelete — Remove\nShift+F10 — Space menu\nCtrl+S — Apply changes"};

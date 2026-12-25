@@ -34,7 +34,8 @@ constexpr UINT tray_message = WM_APP + 20;
 constexpr wchar_t widget_class[] = L"WidgetStudio.Runtime.Drop";
 constexpr wchar_t test_control_class[] = L"WidgetStudio.Runtime.TestControl";
 constexpr UINT menu_studio = 1, menu_exit = 2, menu_paste = 3, menu_folder = 4, menu_link = 5,
-               menu_refresh = 6, menu_new = 7;
+               menu_refresh = 6, menu_new = 7, menu_restore = 8, menu_migrate = 9, menu_order = 10,
+               menu_ascending = 15, menu_descending = 16;
 struct App;
 struct Widget;
 LRESULT CALLBACK control_proc(HWND, UINT, WPARAM, LPARAM);
@@ -111,6 +112,7 @@ struct Widget {
     void advance(double elapsed);
     void pointer_move(POINT point, WPARAM keys);
     void context(POINT point);
+    bool order(UINT command);
     void save_position();
 
     LRESULT message(UINT, WPARAM, LPARAM);
@@ -123,7 +125,6 @@ struct App {
     HWND desktop = nullptr;
     studio::Renderer renderer;
     studio::Spaces spaces;
-    studio::FolderVisibility folder_icons;
     std::vector<std::unique_ptr<Widget>> widgets;
     UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     bool tray = false;
@@ -145,7 +146,7 @@ struct App {
     void reload();
     void add_tray();
     void menu(POINT point);
-    void persist(const Widget& widget, const std::function<void(studio::Space&)>& change);
+    bool persist(const Widget& widget, const std::function<void(studio::Space&)>& change);
 };
 
 Widget::Widget(App& owner, studio::Space value, size_t position)
@@ -360,7 +361,13 @@ void Widget::place_items(POINT point) {
             studio::water::place_selection(space, frame, {point.x - press_local.x, point.y - press_local.y});
     }
     if (changed) {
+        if (space.sort_by != studio::SortBy::Manual) {
+            studio::sort_items(space, studio::SortBy::Manual, false);
+            for (auto& item : space.items)
+                item.placement.ordered = true;
+        }
         app.persist(*this, [&](studio::Space& current) {
+            studio::sort_items(current, studio::SortBy::Manual, false);
             // Preserve any independent file and Studio changes received during the gesture.
             for (size_t i = 0; i < space.items.size(); ++i) {
                 const auto& item = space.items[i];
@@ -454,10 +461,10 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
     } else
         leave();
 }
-void App::persist(const Widget& widget, const std::function<void(studio::Space&)>& change) {
+bool App::persist(const Widget& widget, const std::function<void(studio::Space&)>& change) {
     studio::ConfigUpdate guard;
     if (!guard)
-        return;
+        return false;
     studio::Spaces current = test ? spaces : studio::load_spaces();
     size_t position = widget.index;
     if (position >= current.size() || current[position].id != widget.space.id) {
@@ -465,7 +472,7 @@ void App::persist(const Widget& widget, const std::function<void(studio::Space&)
             return value.id == widget.space.id;
         });
         if (found == current.end())
-            return;
+            return false;
         position = static_cast<size_t>(found - current.begin());
     }
     change(current[position]);
@@ -475,7 +482,9 @@ void App::persist(const Widget& widget, const std::function<void(studio::Space&)
         ++writes;
         if (const HWND editor = FindWindowW(studio::studio_class, nullptr))
             PostMessageW(editor, studio::reload_message, 0, 0);
-    }
+    } else
+        return false;
+    return true;
 }
 void Widget::save_position() {
     moving = false;
@@ -724,6 +733,35 @@ void Widget::resume_hover() {
     else
         leave();
 }
+bool Widget::order(UINT command) {
+    auto by = space.sort_by;
+    bool descending = space.descending;
+    if (command >= menu_order && command < menu_ascending)
+        by = static_cast<studio::SortBy>(command - menu_order);
+    else if (command == menu_ascending || command == menu_descending) {
+        if (by == studio::SortBy::Manual)
+            by = studio::SortBy::Name;
+        descending = command == menu_descending;
+    } else
+        return false;
+    studio::Space updated;
+    if (!app.persist(*this, [&](studio::Space& current) {
+            if (by == studio::SortBy::Manual && current.sort_by != by)
+                for (auto& item : current.items)
+                    item.placement.ordered = true;
+            studio::sort_items(current, by, descending);
+            updated = current;
+        }))
+        return false;
+    space.items = std::move(updated.items);
+    space.sort_by = updated.sort_by;
+    space.descending = updated.descending;
+    selection.reset(frame);
+    frame.cut.reset();
+    frame.row = frame.wheel_delta = 0;
+    render();
+    return true;
+}
 void Widget::context(POINT point) {
     if (app.test)
         return;
@@ -748,13 +786,46 @@ void Widget::context(POINT point) {
     AppendMenuW(menu, MF_STRING, menu_paste, studio::ui::paste());
     AppendMenuW(menu, MF_STRING, menu_link, studio::ui::paste_link());
     AppendMenuW(menu, MF_STRING, menu_new, studio::ui::create_folder());
+    HMENU sort = CreatePopupMenu();
+    const auto checked = [](bool active) { return MF_STRING | (active ? MF_CHECKED : 0); };
+    const wchar_t* labels[]{studio::ui::manual_order(), studio::ui::sort_name(), studio::ui::sort_size(),
+                            studio::ui::sort_type(), studio::ui::sort_modified()};
+    for (UINT i = 0; i < std::size(labels); ++i)
+        AppendMenuW(sort, checked(i == static_cast<UINT>(space.sort_by)), menu_order + i, labels[i]);
+    AppendMenuW(sort, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(sort, checked(!space.descending), menu_ascending, studio::ui::ascending());
+    AppendMenuW(sort, checked(space.descending), menu_descending, studio::ui::descending());
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sort), studio::ui::sort_menu());
     AppendMenuW(menu, MF_STRING, menu_refresh, studio::ui::refresh());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (!space.desktop_folder.empty())
+        AppendMenuW(menu, MF_STRING, menu_migrate, studio::ui::migrate_folder());
+    AppendMenuW(menu, MF_STRING, menu_restore, studio::ui::restore_folder());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, menu_studio, studio::ui::open_studio());
     AppendMenuW(menu, MF_STRING, menu_exit, studio::ui::quit());
     const auto command =
         TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, window, nullptr);
     DestroyMenu(menu);
+    if (command >= menu_order && command <= menu_descending && !order(command))
+        MessageBoxW(window, studio::ui::save_error(), studio::ui::sort_menu(), MB_ICONWARNING);
+    if (command == menu_restore || command == menu_migrate) {
+        if (command == menu_restore) {
+            if (!studio::confirm_restore(window, space))
+                return;
+        } else {
+            const auto result =
+                studio::convert_folder(space.desktop_folder, studio::desktop_paths(), studio::config_path());
+            if (const auto error = studio::conversion_error(result)) {
+                MessageBoxW(window, error, studio::ui::migrate_folder(), MB_ICONWARNING);
+                return;
+            }
+        }
+        if (const auto editor = FindWindowW(studio::studio_class, nullptr))
+            PostMessageW(editor, studio::reload_message, 0, 0);
+        PostMessageW(app.control, studio::reload_message, 0, 0);
+        return;
+    }
     if (command == menu_folder && studio::ensure_folder(space))
         ShellExecuteW(window, L"open", studio::space_folder(space).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     if (command == menu_studio)
@@ -1039,7 +1110,6 @@ void App::reload() {
     }
     renderer.reset_background();
     const auto desktops = test ? studio::Desktops{} : studio::desktop_paths();
-    std::vector<std::filesystem::path> represented;
     for (size_t i = 0; i < spaces.size(); ++i) {
         if (!spaces[i].visible)
             continue;
@@ -1056,11 +1126,8 @@ void App::reload() {
             reload();
             return;
         }
-        if (!folder.empty() && !spaces[i].originally_hidden)
-            represented.push_back(folder);
         widgets.push_back(std::move(widget));
     }
-    folder_icons.sync(represented);
 }
 void App::add_tray() {
     NOTIFYICONDATAW icon{sizeof(icon)};
@@ -1154,8 +1221,6 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
             }
             return 0;
         }
-        if (message == WM_ENDSESSION && wparam)
-            app->folder_icons.sync({});
         if (message == WM_CLOSE) {
             PostQuitMessage(0);
             return 0;
@@ -1358,6 +1423,11 @@ int test_runtime(HINSTANCE instance) {
     if (widget.space.items[1].name != L"0" || widget.space.items[0].name != L"1" ||
         !widget.frame.selected[1] || widget.space.items != app.spaces[0].items)
         return 78;
+    if (!widget.order(menu_order + static_cast<UINT>(studio::SortBy::Name)) ||
+        widget.space.items.front().name != L"0" || !widget.order(menu_descending) ||
+        widget.space.items.front().name != L"6" || !app.spaces[0].descending || !widget.order(menu_order) ||
+        !app.spaces[0].items.front().placement.ordered)
+        return 81;
     studio::Selection selection;
     studio::Frame sample{800, 1.f};
     selection.select(sample, 1);

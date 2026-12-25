@@ -1,17 +1,21 @@
-Widget Studio 0.5.1  /  Windows x64
+Widget Studio 0.6.0  /  Windows x64
 
 Turn a folder into a drop
 
 Run WidgetStudio.exe once. Right-click a desktop folder and select Convert
 to space in the classic menu. On Windows 11 use Show more options or Shift+F10.
-For other folders the command first moves the folder to the desktop.
-If the name is taken, the source stays in place. The drop appears immediately
-with default settings.
+For other folders, use the move and convert command. The new drop uses the
+folder name and default style. The directory moves into storage on its own
+volume. Widget Studio creates %LOCALAPPDATA%\WidgetStudio\Spaces on the
+profile drive or a directory such as D:\WidgetStudio\Spaces on other drives.
+If access is denied, Windows can request permission. Cancelling leaves the
+source in place.
 
-Files stay in the desktop folder. While the drop is visible, the folder has
-the Hidden attribute. Explorer can still show it if Hidden items is enabled.
-Disable the drop and click Apply, or use Exit widgets in the tray, to restore
-the folder icon. After a crash, start the widgets and exit them normally.
+For older drops, right-click the water and choose Move folder into space.
+This keeps the current settings. Restore folder returns the current contents
+to the original path, or to the desktop for a space made in the editor.
+External references become shortcuts. A name conflict stops the operation.
+After restoration the space disappears from the editor.
 Before removing the app, run WidgetStudio.exe --remove-folder-menu.
 
 Getting started
@@ -50,6 +54,10 @@ Ctrl copies, Shift moves and Ctrl+Shift creates a shortcut.
 File actions take effect immediately. Operations on external references affect
 the original files. Shortcut files (.lnk and .url) are separate items.
 The first real item replaces the sample files.
+
+Right-click the water and choose Sort by. Name, size, type and date modified
+work in either direction, with folders first. The order persists per space.
+Moving an icon switches back to manual order.
 
 Drag an icon to free space inside the drop or onto another icon to swap them.
 Scrollable rows snap to cells. Press Esc to cancel. Drag outside the outline to

@@ -95,7 +95,13 @@ bool valid(const Spaces& spaces) {
         ids.push_back(space.id);
         if (space.icon_mode < IconMode::Desktop || space.icon_mode > IconMode::Adaptive)
             return false;
-        if (!space.desktop_folder.empty() && !target_valid(space.desktop_folder.wstring()))
+        if (space.sort_by < SortBy::Manual || space.sort_by > SortBy::Modified ||
+            (!space.storage_volume.empty() &&
+             (!target_valid(space.storage_volume.wstring()) ||
+              space.storage_volume != space.storage_volume.lexically_normal())) ||
+            (!space.restore_path.empty() &&
+             (!target_valid(space.restore_path.wstring()) || !space.desktop_folder.empty())) ||
+            (!space.desktop_folder.empty() && !target_valid(space.desktop_folder.wstring())))
             return false;
         if (space.custom_rgb < -1 || space.custom_rgb > 0xffffff || !text_valid(space.name, 255) ||
             space.items.size() > max_items || space.size < 1 || space.expanded_size < 1 || space.tint < 0 ||
@@ -164,6 +170,8 @@ std::filesystem::path space_folder(const Space& space, const std::filesystem::pa
         return {};
     if (!space.desktop_folder.empty())
         return space.desktop_folder;
+    if (!space.storage_volume.empty())
+        return space.storage_volume / L"WidgetStudio" / L"Spaces" / space.id;
     return config.parent_path() / L"Spaces" / space.id;
 }
 bool ensure_folder(const Space& space, const std::filesystem::path& config) {
@@ -171,7 +179,7 @@ bool ensure_folder(const Space& space, const std::filesystem::path& config) {
     if (folder.empty())
         return false;
     std::error_code ec;
-    if (space.desktop_folder.empty())
+    if (!space.converted())
         std::filesystem::create_directories(folder, ec);
     return !ec && std::filesystem::is_directory(folder, ec);
 }
@@ -227,10 +235,11 @@ bool refresh_folder(Space& space, const std::filesystem::path& config) {
                          [&](const Item& item) { return !_wcsicmp(item.path.c_str(), path.c_str()); }))
             next.push_back({display_name(path), path.wstring(), -1});
     }
-    if (next == space.items)
+    if (space.sort_by == SortBy::Manual && next == space.items)
         return false;
-    space.items = std::move(next);
-    return true;
+    space.items.swap(next);
+    sort_items(space, space.sort_by, space.descending);
+    return next != space.items;
 }
 const std::wstring& sample_name(int index) {
     static const std::array<std::wstring, 9> ru{L"Figma",     ui::brief.russian,  ui::mountains.russian,
@@ -332,6 +341,13 @@ Spaces load_spaces(const std::filesystem::path& input, bool* loaded) {
                 space.icon_mode = static_cast<IconMode>(icons);
             space.name = read(path, group, L"name");
             space.desktop_folder = read(path, group, L"desktopFolder");
+            space.restore_path = read(path, group, L"restorePath");
+            space.storage_volume = read(path, group, L"storageVolume");
+            int sort = 0;
+            if (number(path, group, L"sortBy", sort) && sort >= 0 &&
+                sort <= static_cast<int>(SortBy::Modified))
+                space.sort_by = static_cast<SortBy>(sort);
+            space.descending = read(path, group, L"descending") == L"1";
             space.originally_hidden = read(path, group, L"originallyHidden") == L"1";
             number(path, group, L"waterRGB", space.custom_rgb);
             if (!number(path, group, L"expandedSize", space.expanded_size)) {
@@ -373,7 +389,8 @@ Spaces load_spaces(const std::filesystem::path& input, bool* loaded) {
             return defaults();
         for (size_t i = 0; i < spaces.size(); ++i) {
             refresh_folder(spaces[i], path);
-            restore_layout(spaces[i], path, section(i));
+            if (spaces[i].sort_by == SortBy::Manual)
+                restore_layout(spaces[i], path, section(i));
         }
         if (loaded)
             *loaded = true;
@@ -431,6 +448,13 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
                  write_number(temporary, group, L"visible", s.visible) &&
                  write_number(temporary, group, L"items", static_cast<int>(links.size()));
             int placed = 0;
+            if (!s.restore_path.empty())
+                ok = ok && write_text(temporary, group, L"restorePath", s.restore_path.wstring());
+            if (!s.storage_volume.empty())
+                ok = ok && write_text(temporary, group, L"storageVolume", s.storage_volume.wstring());
+            if (s.sort_by != SortBy::Manual)
+                ok = ok && write_number(temporary, group, L"sortBy", static_cast<int>(s.sort_by)) &&
+                     write_number(temporary, group, L"descending", s.descending);
             if (!s.desktop_folder.empty())
                 ok = ok && write_text(temporary, group, L"desktopFolder", s.desktop_folder.wstring()) &&
                      write_number(temporary, group, L"originallyHidden", s.originally_hidden);

@@ -144,19 +144,35 @@ A newer portable editor SHALL replace older running Widget Studio components wit
 - **THEN** the upgrade fails before the older processes are closed
 
 ### Requirement: Turn a folder into a desktop space
-The classic Explorer folder menu SHALL offer a localized command with the drop icon that activates a default space using the folder's name and contents.
+The Explorer command SHALL move the folder into managed storage and create a default space with its name. The space SHALL retain the original path without a file inventory.
 
 #### Scenario: Folder already on the desktop
-- **WHEN** the user converts a direct desktop child folder
-- **THEN** its path stays unchanged and changes to its contents appear in the space
+- **WHEN** a desktop folder is converted
+- **THEN** the source disappears and current files are discoverable in the space without hiding a desktop icon
 
 #### Scenario: Folder outside the desktop
-- **WHEN** the user invokes the move and convert command
-- **THEN** the folder moves onto the desktop without overwriting an existing folder and the drop uses that location
+- **WHEN** the move and convert command is used
+- **THEN** the widget appears on the desktop and its data stays on the source volume
 
 #### Scenario: Disabling the space
-- **WHEN** the user hides or removes the converted space or exits the runtime normally
-- **THEN** the previously visible folder becomes visible again and keeps its files
+- **WHEN** the space is hidden or the runtime closes
+- **THEN** managed data stays in storage until an explicit restore
+
+#### Scenario: Storage permission
+- **WHEN** a volume has no storage directory
+- **THEN** the app creates it locally, requests Shell approval after access denial, and leaves the source untouched if approval or creation fails
+
+#### Scenario: Reuse a volume
+- **WHEN** a second folder on the same volume becomes a space
+- **THEN** it uses a separate directory under the same storage parent with no cross-volume copy
+
+#### Scenario: Restore a folder
+- **WHEN** the user restores the space from its context menu
+- **THEN** current contents return to the original location or to a desktop folder for a manually created space and the space record is removed
+
+#### Scenario: Conflict
+- **WHEN** the destination already exists
+- **THEN** the command leaves existing files and the space intact
 
 ### Requirement: Contour-based icon layout
 The visible cells SHALL follow the expanded shape, with room for icons, captions, the rim, visible title and overflow indicator. Preview and desktop SHALL agree for equal logical dimensions.
@@ -172,3 +188,10 @@ The visible cells SHALL follow the expanded shape, with room for icons, captions
 #### Scenario: Access all items
 - **WHEN** the user scrolls or navigates rows with different capacities
 - **THEN** all files remain reachable and drawn centers match hit testing
+
+### Requirement: Sort a space
+Users SHALL be able to sort a space by name, size, type or modification time in either direction.
+
+#### Scenario: Refresh a sorted space
+- **WHEN** items arrive or the space reloads
+- **THEN** the saved order applies to the current items without moving files
