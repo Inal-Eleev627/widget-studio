@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <list>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -38,7 +39,8 @@ template <class Key, class Value> class LruCache {
         if (it == entries.end())
             return nullptr;
         order.splice(order.begin(), order, it->second);
-        return &it->second->second;
+        // ComPtr overloads operator& for output parameters and can release the cached bitmap.
+        return std::addressof(it->second->second);
     }
     bool contains(const Key& key) const { return entries.contains(key); }
     void insert(Key key, Value value) {

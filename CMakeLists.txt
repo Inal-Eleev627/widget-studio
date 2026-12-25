@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(WidgetStudio VERSION 0.7.2 LANGUAGES CXX)
+project(WidgetStudio VERSION 0.7.3 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
     set_property(GLOBAL PROPERTY USE_FOLDERS ON)

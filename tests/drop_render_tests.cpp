@@ -100,22 +100,40 @@ int wmain(int argc, wchar_t** argv) {
         DeleteObject(image);
         return result;
     };
-    const auto pending = sample();
-    if (renderer.cache_stats().pending != 1)
+    if (sample().empty() || renderer.cache_stats().pending != 1)
         return 46;
     renderer.detach(recipient);
     if (renderer.cache_stats().pending || renderer.cache_stats().icons)
         return 47;
-    if (sample().empty())
+    const auto pending = sample();
+    if (pending.empty())
         return 48;
     MSG msg{};
     const auto start = GetTickCount64();
-    while (!PeekMessageW(&msg, recipient, studio::icon_ready, studio::icon_ready, PM_REMOVE)) {
+    auto resolved = pending;
+    // A notification from before detach can still be queued. Wait for the current request.
+    while (renderer.cache_stats().pending) {
         if (GetTickCount64() - start > 5000)
             return 5;
-        MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_POSTMESSAGE);
+        if (PeekMessageW(&msg, recipient, studio::icon_ready, studio::icon_ready, PM_REMOVE))
+            resolved = sample();
+        else
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_POSTMESSAGE);
     }
-    const auto resolved = sample();
+    if (resolved.empty() || pending == resolved)
+        return 6;
+    // A successful first draw used to turn back into a question mark on the next cache hit.
+    const auto loaded = renderer.cache_stats();
+    for (int repeat = 1; repeat <= 3; ++repeat) {
+        const auto redraw = sample();
+        const auto stats = renderer.cache_stats();
+        if (redraw != resolved || stats.hits != loaded.hits + repeat || stats.misses != loaded.misses ||
+            stats.pending || stats.icons != 1) {
+            std::fprintf(stderr, "Cached Shell icon changed on redraw %d (placeholder=%d)\n", repeat,
+                         redraw == pending);
+            return 62;
+        }
+    }
     real.open_shape.radii.fill(.5f);
     studio::set_diameters(open, 144, 400, &real);
     const auto custom = sample();
@@ -263,8 +281,6 @@ int wmain(int argc, wchar_t** argv) {
         return 57;
     DestroyWindow(waiting);
     DestroyWindow(recipient);
-    if (pending.empty() || resolved.empty() || pending == resolved)
-        return 6;
     std::printf("D3D11: %s\n", renderer.software() ? "WARP" : "hardware");
     return 0;
 }

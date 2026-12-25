@@ -2,7 +2,7 @@
 
 Group files, folders, and shortcuts into **spaces** on your Windows desktop. Hover over a drop to see its contents. Move the pointer away and the icons fold back into a drop of water.
 
-[**Download Widget Studio 0.7.2 for Windows x64 (ZIP)**](https://github.com/Inal-Eleev627/widget-studio/releases/download/v0.7.2/WidgetStudio-0.7.2-x64.zip) · [Release notes](https://github.com/Inal-Eleev627/widget-studio/releases/tag/v0.7.2)
+[**Download Widget Studio 0.7.3 for Windows x64 (ZIP)**](https://github.com/Inal-Eleev627/widget-studio/releases/download/v0.7.3/WidgetStudio-0.7.3-x64.zip) · [Release notes](https://github.com/Inal-Eleev627/widget-studio/releases/tag/v0.7.3)
 
 ![The Design space expands under the pointer, reveals eight items, and collapses when the pointer leaves](docs/media/drop.gif)
 
