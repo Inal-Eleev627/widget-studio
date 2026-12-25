@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Widget Studio · Benchmarks</title>
+<style>
+:root{color-scheme:light;--ink:#17243a;--sub:#576981;--line:#dce4ef;--a:#8797ba;--b:#007bbb;--teal:#007763}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7fb;color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:#fff;border-bottom:1px solid var(--line)}
+nav,main{max-width:1184px;margin:auto;padding:0 36px}
+nav,.tools,.brand,.switches,.switches div,.intro,.boxline,.legend{display:flex;align-items:center;gap:12px}
+nav,.intro,.switches,.boxline{justify-content:space-between}
+nav{height:68px}
+.brand{font-size:18px;font-weight:650;letter-spacing:-.4px;gap:10px}
+.brand span{border-left:1px solid var(--line);margin-left:7px;padding-left:17px;font-size:15px;font-weight:450;color:var(--sub)}
+button,select{font:inherit;color:inherit;cursor:pointer}
+button{border:1px solid transparent;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:600;background:none;padding:8px 12px}
+button:disabled{opacity:.42;cursor:default}
+button:not(:disabled):hover{background:#ecf4fd}
+button:focus-visible,select:focus-visible{outline:3px solid #53aff4;outline-offset:3px}
+#load{border-color:var(--line)}
+main{padding-bottom:46px}
+.intro{margin:32px 0 20px;align-items:baseline}
+h1{font-size:30px;font-weight:650;letter-spacing:-.9px;line-height:1.15;margin:0}
+p{margin:0;color:var(--sub);font-size:14px}
+#status{color:#ae3a25;margin-top:12px;overflow-wrap:anywhere}
+#status:empty,[hidden]{display:none!important}
+.builds{display:grid;grid-template-columns:1fr 44px 1fr;gap:14px;align-items:center}
+.box,article{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 6px #142c4c04;min-width:0}
+.box{padding:15px 20px;cursor:pointer}
+.box:hover{border-color:#a6c4df}
+.boxline{font-size:13px;font-weight:600;color:var(--sub)}
+time{font-size:13px;font-weight:400}
+.legend{gap:7px}
+.legend:before{content:"";width:9px;height:9px;border-radius:50%;background:var(--series);flex-shrink:0}
+.left{--series:var(--a)}
+.right{--series:var(--b)}
+select{width:100%;margin-top:5px;font:600 19px/1.45 "Cascadia Mono",Consolas,monospace;letter-spacing:-.3px;background:white;border:0;padding:1px 0}
+#swap{background:white;border:1px solid var(--line);width:44px;height:44px;border-radius:50%;padding:0}
+#swap:hover:not(:disabled){color:var(--b);border-color:#bad2e6}
+.switches{margin:24px 0 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#tabs{gap:26px}
+#tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--sub);font-size:15px;padding:13px 0}
+#tabs button[aria-pressed=true]{color:#056faa;border-color:var(--b)}
+#stats{background:#e5ebf3;padding:3px;border-radius:9px;gap:1px;margin-bottom:8px}
+#stats button{padding:5px 13px;color:var(--sub);font-size:13px;border-radius:7px}
+#stats button[aria-pressed=true]{background:white;box-shadow:0 1px 3px #142c4c1c;color:var(--ink)}
+#hint{margin:0 0 18px;font-size:13px}
+article{margin-bottom:18px;overflow:hidden}
+.row{display:grid;grid-template-columns:minmax(210px,1.6fr) minmax(100px,1.55fr) 1fr 1fr .85fr;align-items:center;gap:14px;padding:14px 22px}
+.row+.row{border-top:1px solid #edf1f6}
+.row:not(.head):hover{background:#f9fbfe}
+.head{font-size:13px;color:var(--sub);font-weight:500;padding-block:15px;background:#fbfcfe}
+.head .legend,.head>span:last-child{justify-content:flex-end;text-align:right}
+.head strong{font-size:16px;color:var(--ink);font-weight:650}
+.metric{font-weight:500;overflow-wrap:anywhere}
+.tracks{display:grid;gap:5px}
+.track{background:#eef2f8;height:7px;border-radius:3px;overflow:hidden}
+.track i{display:block;background:var(--series);height:100%;border-radius:inherit}
+.value,.delta{justify-self:end;text-align:right;white-space:nowrap}
+.value.left{color:var(--sub)}
+.value.right{font-weight:600}
+.delta{font-size:13px;letter-spacing:-.15px;color:var(--sub);font-weight:600}
+.good,.bad{padding:3px 8px;border-radius:6px}
+.good{background:#e0f6ee;color:var(--teal)}
+.bad{background:#fff0e4;color:#a04406}
+.empty{padding:54px 24px;text-align:center;background:white;border-radius:14px;border:1px dashed #cbd6e5}
+footer{padding:6px 0;color:var(--sub);font-size:13px}
+@media(max-width:940px){
+    nav,main{padding-inline:22px}
+    .row{grid-template-columns:1.45fr 1fr .95fr .95fr .8fr;gap:10px;padding-inline:16px;font-size:14px}
+    .boxline{flex-wrap:wrap;gap:4px}
+    .head{font-size:12px}
+    select{font-size:17px}
+}
+@media(max-width:740px){
+    nav,main{padding-inline:14px}
+    .brand span,.intro p{display:none}
+    nav{height:58px}
+    .brand{gap:5px;font-size:15px}
+    .brand svg{width:22px}
+    .tools{gap:3px}
+    button{font-size:13px;padding:7px 8px}
+    h1{font-size:24px}
+    .intro{margin:22px 0 16px}
+    .builds{grid-template-columns:1fr 36px;gap:7px 10px}
+    .box{padding:10px 14px;grid-column:1}
+    .boxline,time{font-size:12px}
+    #swap{grid-row:1 / 3;grid-column:2;width:36px;height:36px;transform:rotate(90deg)}
+    .switches{margin-top:12px;gap:8px}
+    #tabs{gap:18px}
+    #tabs button{font-size:14px;padding:8px 0}
+    #stats button{font-size:12px;padding:4px 10px}
+    .row{grid-template-columns:1fr 1fr auto;gap:7px 14px;padding:13px 15px}
+    .metric,.head strong{grid-column:1 / 3}
+    .tracks{grid-column:1 / -1;grid-row:2;gap:4px}
+    .track{height:5px}
+    .delta{grid-column:3;grid-row:1}
+    .value,.head .legend{justify-self:start;text-align:left}
+    .value:before{content:"";display:inline-block;background:var(--series);height:8px;width:8px;border-radius:100%;margin-right:6px}
+    .head>span:last-child,.head .legend,.head>span:nth-child(2){display:none}
+    .head strong{grid-column:1 / -1}
+    .value{grid-row:3}
+    .value.right{grid-column:2 / -1}
+}
+</style>
+</head>
+<body>
+<header>
+<nav>
+  <div class="brand">
+    <svg viewBox="0 0 32 36" width="30" height="34" aria-hidden="true">
+      <defs><linearGradient id="water" x1="0" x2=".8" y1="0" y2="1"><stop stop-color="#65dcf3"/><stop offset="1" stop-color="#1472d4"/></linearGradient></defs>
+      <path d="M16 1C13 5 3 15 3 21a13 13 0 0 0 26 0C29 15 19 5 16 1Z" fill="url(#water)"/>
+      <path d="M9 22q0-4 5-9" stroke="#fff" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+    </svg>
+    Widget Studio <span id="brand"></span>
+  </div>
+  <div class="tools">
+    <button id="language">EN</button>
+    <button id="load"><svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round"><path d="M3 19V5h7l2 3h9v3M3 19l3-8h16l-3 8Z"/></svg><span id="loadText"></span></button>
+    <input id="files" type="file" accept=".json,application/json" multiple hidden>
+  </div>
+</nav>
+</header>
+<main>
+  <div class="intro"><h1 id="heading"></h1><p id="count"></p></div>
+  <p id="status" role="alert"></p>
+  <section id="controls">
+    <div class="builds">
+      <label class="box left"><span class="boxline"><span class="legend" id="baseLabel"></span><time id="baseDate"></time></span><select id="base"></select></label>
+      <button id="swap"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M4 8h16l-4-4M20 16H4l4 4"/></svg></button>
+      <label class="box right"><span class="boxline"><span class="legend" id="currentLabel"></span><time id="currentDate"></time></span><select id="current"></select></label>
+    </div>
+    <div class="switches">
+      <div id="tabs"><button value="standard"></button><button value="stress"></button><button value="idle"></button></div>
+      <div id="stats"><button value="median"></button><button value="p95">P95</button></div>
+    </div>
+    <p id="hint"></p>
+  </section>
+  <section id="charts"></section>
+  <footer id="notes"></footer>
+</main>
+<script id="data" type="application/json">[]</script>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const reports = new Map();
+const key = r => r.version + '-' + r.commit;
+let language = 'ru', section = 'standard', stat = 'median';
+const t = (ru, en) => language === 'ru' ? ru : en;
+const format = (n, digits = 2) => n.toLocaleString(language, {maximumFractionDigits:digits});
+const node = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    return el;
+};
+const groups = [
+  [['Файлы и настройки','Files and settings'], {
+    discover:['Чтение папки','Discover files'],
+    refresh_unchanged:['Повторное сканирование','Refresh unchanged folder'],
+    sort_size_refresh:['Сортировка по размеру','Refresh and sort by size'],
+    save_managed_16:['Сохранение 16 пространств','Save 16 spaces'],
+    load_managed_16:['Загрузка 16 пространств','Load 16 spaces'],
+    save_manual_order:['Запись позиций значков','Save icon positions'],
+    load_manual_order:['Чтение позиций значков','Load icon positions']
+  }],
+  [['Интерфейс','Interaction'], {
+    viewport_scroll_hit:['Прокрутка и выбор значка','Scroll and hit-test'],
+    select_all:['Выделение всех файлов','Select and count all items'],
+    editor_8_badges_1024:['Обновление 8 статусов','Update 8 status labels'],
+    editor_merge_256:['Слияние 256 пространств','Merge 256 spaces']
+  }],
+  [['Окна и отрисовка','Windows and rendering'], {
+    reload_16_unchanged:['Проверка 16 окон','Reconcile 16 windows'],
+    present_open_9:['Кадр раскрытой капли','Submit an open frame'],
+    transition_step:['Шаг анимации','Transition step']
+  }],
+  [['Ресурсы','Resources'], {
+    collapsed_layer_pixels:['Площадь слоёв в покое','Collapsed surface area'],
+    ordered_ini_bytes:['Размер конфигурации','Profile size'],
+    peak_icons:['Максимум значков в кеше','Peak cached icons'],
+    peak_pending:['Максимум запросов в очереди','Peak pending requests'],
+    icon_evictions:['Вытеснено из кеша','Cache evictions'],
+    inactive_layers:['Слоёв после скрытия','Layers after hiding'],
+    visible_windows:['Тестовых окон','Test windows'],
+    item_count:['Элементов в списке','Items in viewport model'],
+    visible_count:['Видимых ячеек','Visible cells'],
+    side_px:['Сторона холста','Canvas width'],
+    same_window_after_reload:['Окно сохранено','Window retained'],
+    dcomp:['DirectComposition','DirectComposition'],
+    warp:['Рендеринг WARP','WARP rendering']
+  }],
+  [['Покой','Idle'], {
+    duration_ms:['Длительность','Duration'],
+    cpu_ms:['Время процессора','CPU time'],
+    closed_draws:['Кадров в свёрнутом виде','Closed draws'],
+    open_draws:['Кадров в раскрытом виде','Open draws'],
+    working_set_before:['Рабочий набор до','Initial working set'],
+    working_set_after:['Рабочий набор после','Final working set'],
+    private_bytes_before:['Частная память до','Initial private bytes'],
+    private_bytes_after:['Частная память после','Final private bytes']
+  }]
+];
+const booleanMetrics = new Set(['same_window_after_reload','dcomp','warp']);
+function display(value, metric, unit, scale = value) {
+    if (value == null) return '—';
+    if (booleanMetrics.has(metric)) return value ? t('Да','Yes') : t('Нет','No');
+    if (unit === 'us') {
+        if (scale >= 1e6) return format(value/1e6,3) + t(' с',' s');
+        if (scale >= 1000) return format(value/1000,3) + t(' мс',' ms');
+        return format(value,3) + t(' мкс',' µs');
+    }
+    if (metric === 'duration_ms') return format(value/1000,3) + t(' с',' s');
+    if (metric === 'cpu_ms') return format(value,3) + t(' мс',' ms');
+    if (metric === 'side_px') return format(value) + ' px';
+    if (metric === 'collapsed_layer_pixels') return format(value) + ' px²';
+    if (metric === 'ordered_ini_bytes') return format(value/1024) + t(' КиБ',' KiB');
+    if (/^(private_bytes|working_set)_/.test(metric)) return format(value/1048576) + t(' МиБ',' MiB');
+    return format(value);
+}
+function series(report) {
+    const data = new Map();
+    if (!report) return data;
+    if (section === 'idle') {
+        for (const [metric,value] of Object.entries(report.idle || {})) {
+            if (Number.isFinite(value)) data.set(metric,{unit:'count',value});
+        }
+    } else {
+        const rows = section === 'stress' ? report.stress || [] : [...report.standard || [], ...report.ui || []];
+        for (const row of rows) {
+            data.set(row.metric,{unit:row.unit, value:row.unit === 'count' ? row.median : row[stat], runs:row.runs});
+        }
+    }
+    return data;
+}
+function showRow(metric, name, a, b) {
+    const row = node('div','row');
+    row.dataset.metric = metric;
+    const label = node('span','metric',t(...name));
+    label.title = metric;
+    const tracks = node('div','tracks');
+    tracks.setAttribute('aria-hidden','true');
+    row.append(label,tracks);
+    const max = Math.max(a?.value || 0,b?.value || 0);
+    const scale = a && b ? Math.min(a.value,b.value) : max;
+    for (const [entry,cls] of [[a,'left'],[b,'right']]) {
+        const track = node('div','track ' + cls);
+        const fill = node('i','');
+        if (entry?.value > 0) fill.style.width = 'max(1px, ' + (100 * entry.value / max) + '%)';
+        else fill.style.width = '0';
+        if (!entry || booleanMetrics.has(metric)) track.style.visibility = 'hidden';
+        track.append(fill);
+        tracks.append(track);
+        const number = node('span','value ' + cls,display(entry?.value,metric,entry?.unit,scale));
+        if (entry) {
+            number.title = String(entry.value) + (entry.unit === 'us' ? ' µs' : '');
+            if (entry.runs?.length) number.title += '\n' + t('Прогоны','Runs') + ' · ' +
+                entry.runs.map(r => display(r[stat],metric,entry.unit)).join('  /  ');
+        }
+        row.append(number);
+    }
+    const change = node('span','delta','—');
+    if (a && b && a.unit === b.unit && !booleanMetrics.has(metric)) {
+        const percent = a.value ? (b.value / a.value - 1) * 100 : null;
+        if (a.value === b.value) change.textContent = '0%';
+        else if (percent !== null) {
+            const amount = Math.abs(percent);
+            const digits = amount > 99.9 && amount < 100 ? 3 : amount < 1 ? 2 : 1;
+            change.textContent = (percent > 0 ? '+' : '−') + format(amount,digits) + '%';
+            if (a.unit === 'us') {
+                change.classList.add(percent < 0 ? 'good' : 'bad');
+                if (b.value) change.title = t('Ускорение','Speedup') + ' · ' + format(a.value / b.value) + '×';
+            }
+        }
+    }
+    row.append(change);
+    return row;
+}
+function updateCharts() {
+    const base = reports.get(byId('base').value);
+    const current = reports.get(byId('current').value);
+    for (const [id,entry] of [['base',base],['current',current]]) {
+        const date = entry?.measuredAt;
+        byId(id+'Date').textContent = date ? new Date(date.length === 10 ? date + 'T00:00:00' : date)
+            .toLocaleDateString(language,{day:'numeric', month:'short',year:'numeric'}) : '';
+        byId(id).title = entry ? key(entry) : '';
+    }
+    byId('swap').disabled = !base || !current;
+    byId('stats').hidden = section === 'idle';
+    document.querySelectorAll('.switches button').forEach(button => {
+        button.setAttribute('aria-pressed',String([section,stat].includes(button.value)));
+    });
+    const details = {
+        standard:t('Обычный запуск · 1 024 файла, 16 пространств','Standard run · 1,024 files, 16 spaces'),
+        stress:t('Нагрузка · 10 000 файлов, список из 100 000 элементов, 48 окон','Stress · 10,000 files, 100,000 items, 48 windows'),
+        idle:t('Покой · одно раскрытое и одно свёрнутое окно','Idle · one open and one collapsed window')
+    };
+    const uiOnly = section === 'standard' && [current,base].filter(Boolean).every(r => !r.standard);
+    const info = uiOnly ? t('Только интерфейс','UI only') : details[section];
+    byId('hint').textContent = info + '  ·  ' + t('У каждой строки своя шкала. Прочерк означает отсутствие данных.',
+        'Each row has its own scale. A dash means no data.');
+    const a = series(base), b = series(current);
+    const names = new Set([...a.keys(),...b.keys()]);
+    const charts = byId('charts');
+    charts.replaceChildren();
+    byId('controls').hidden = !current;
+    byId('notes').textContent = '';
+    if (!names.size) {
+        const text = !current ? t('Откройте один или несколько JSON-отчётов.','Open one or more JSON reports.') :
+            t('Для выбранных сборок нет таких замеров.','Neither build contains these measurements.');
+        charts.append(node('p','empty',text));
+        return;
+    }
+    const buildLabel = report => base?.version === current.version ? report.commit.slice(0,8) : report.version;
+    function renderGroup(title, labels) {
+        const metrics = Object.keys(labels).filter(metric => names.has(metric));
+        if (!metrics.length) return;
+        const card = node('article','');
+        const head = node('div','row head');
+        head.append(node('strong','',t(...title)),node('span',''),
+            node('span','legend left',base ? buildLabel(base) : '—'),
+            node('span','legend right',buildLabel(current)),
+            node('span','',t('Изменение','Change')));
+        card.append(head);
+        for (const metric of metrics) {
+            card.append(showRow(metric,labels[metric],a.get(metric),b.get(metric)));
+            names.delete(metric);
+        }
+        charts.append(card);
+    }
+    for (const group of groups) renderGroup(...group);
+    if (names.size) renderGroup(['Другие замеры','Other metrics'],Object.fromEntries([...names].map(m => [m,[m,m]])));
+    if (section === 'idle') {
+        const mode = entry => entry?.idle?.graphics || '—';
+        byId('notes').textContent = t('Графика','Graphics') + ' · ' +
+            (base ? mode(base) + ' / ' : '') + mode(current);
+    } else {
+        byId('notes').textContent = t('Для времени меньшее значение лучше. Отрисовка измеряется до передачи кадра на GPU. ',
+            'Lower times are better. Rendering measures CPU-side frame submission. ');
+        if (section === 'standard' && [base,current].some(r => r?.ui?.some(m => m.runs))) {
+            byId('notes').textContent += t('Наведите на значение, чтобы увидеть отдельные прогоны.',
+                'Hover over a value to inspect the individual runs.');
+        }
+    }
+}
+function refresh(before,after) {
+    const entries = [...reports.values()].sort((a,b) => Date.parse(b.measuredAt)-Date.parse(a.measuredAt) ||
+        b.version.localeCompare(a.version,'en',{numeric:true}) || b.commit.localeCompare(a.commit));
+    const selected = reports.has(after) ? after : entries.length ? key(entries[0]) : '';
+    const other = entries.find(r => key(r) !== selected);
+    const reference = before === '' || reports.has(before) ? before : other ? key(other) : '';
+    for (const id of ['base','current']) {
+        const field = byId(id);
+        field.replaceChildren();
+        if (id === 'base') field.add(new Option(t('Без сравнения','No comparison'),''));
+        for (const r of entries) field.add(new Option(r.version + '  ·  ' + r.commit.slice(0,10),key(r)));
+        field.value = id === 'base' ? reference : selected;
+    }
+    byId('count').textContent = t('Загружено отчётов','Reports loaded') + ' · ' + reports.size;
+    updateCharts();
+}
+function translate() {
+    document.documentElement.lang = language;
+    byId('language').textContent = t('EN','RU');
+    byId('brand').textContent = t('Бенчмарки','Benchmarks');
+    byId('loadText').textContent = t('Открыть JSON','Open JSON');
+    byId('heading').textContent = t('Сравнение сборок','Build comparison');
+    byId('baseLabel').textContent = t('Базовая сборка','Baseline');
+    byId('currentLabel').textContent = t('Выбранная сборка','Selected build');
+    byId('swap').title = t('Поменять местами','Swap builds');
+    byId('swap').setAttribute('aria-label',byId('swap').title);
+    const tabs = byId('tabs').children;
+    tabs[0].textContent = t('Основные','Standard');
+    tabs[1].textContent = t('Нагрузка','Stress');
+    tabs[2].textContent = t('Простой','Idle');
+    byId('stats').children[0].textContent = t('Медиана','Median');
+    byId('stats').children[1].title = t('95-й процентиль','95th percentile');
+}
+function addReport(r) {
+    if (typeof r?.measuredAt !== 'string' || typeof r.version !== 'string' || typeof r.commit !== 'string' ||
+        r.schemaVersion !== 1 || !/^\d+\.\d+\.\d+$/.test(r.version) ||
+        !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(r.commit) || !Number.isFinite(Date.parse(r.measuredAt))) throw Error();
+    const arrays = [r.standard,r.stress,r.ui].filter(Boolean);
+    if (!arrays.length || !arrays.every(rows => Array.isArray(rows) && rows.length &&
+        rows.every(m => /^[a-z][a-z0-9_]*$/.test(m.metric) && ['us','count'].includes(m.unit) &&
+            [m.median,m.p95].every(n => Number.isFinite(n) && n >= 0) &&
+            (!m.runs || Array.isArray(m.runs) && m.runs.every(s => [s.median,s.p95].every(Number.isFinite)))))) throw Error();
+    reports.set(key(r),r);
+    return key(r);
+}
+byId('load').onclick = () => byId('files').click();
+byId('files').onchange = async event => {
+    const added = [], errors = [];
+    for (const file of event.target.files) {
+        try { added.push(addReport(JSON.parse(await file.text()))); }
+        catch { errors.push(file.name); }
+    }
+    byId('status').textContent = errors.length ? t('Не удалось прочитать ', 'Could not read ') + errors.join(', ') : '';
+    event.target.value = '';
+    if (added.length) {
+        const keys = [...new Set(added)];
+        const target = keys.at(-1);
+        const prior = keys.length > 1 ? keys.at(-2) : byId('current').value;
+        section = reports.get(target).stress && !reports.get(target).standard ? 'stress' : 'standard';
+        refresh(prior && prior !== target ? prior : undefined,target);
+    }
+};
+byId('language').onclick = () => {
+    language = t('en','ru');
+    translate();
+    refresh(byId('base').value,byId('current').value);
+};
+for (const id of ['base','current']) {
+    const field = byId(id);
+    field.onchange = () => {
+        if (byId('current').value === byId('base').value) {
+            const other = byId(id === 'current' ? 'base' : 'current');
+            const alt = [...reports.keys()].find(k => k !== field.value);
+            if (alt) other.value = alt;
+            else byId('base').value = '';
+        }
+        updateCharts();
+    };
+}
+byId('swap').onclick = () => refresh(byId('current').value,byId('base').value);
+for (const button of document.querySelectorAll('.switches button')) {
+    button.onclick = () => {
+        if (button.parentElement.id === 'tabs') section = button.value;
+        else stat = button.value;
+        updateCharts();
+    };
+}
+for (const report of JSON.parse(byId('data').textContent)) {
+    try { addReport(report); }
+    catch { byId('status').textContent = t('Некоторые отчёты пропущены из-за ошибок.', 'Some reports were invalid and were skipped.'); }
+}
+translate();
+refresh();
+if (reports.size && reports.get(byId('current').value).stress && !reports.get(byId('current').value).standard) {
+    section = 'stress';
+    updateCharts();
+}
+</script>
+</body>
+</html>

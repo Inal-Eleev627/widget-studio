@@ -2,6 +2,7 @@
 #include "core/spaces.hpp"
 #include "runtime/selection.hpp"
 #include <fstream>
+#include <ctime>
 #include <ole2.h>
 #include <string_view>
 
@@ -126,23 +127,64 @@ void viewport(int count) {
         check(frame.selected.count() == static_cast<size_t>(count), "select all");
     });
 }
+void publish(const char* workload, bool save) {
+    const auto now = std::time(nullptr);
+    std::tm utc{};
+    check(!gmtime_s(&utc, &now), "UTC timestamp");
+    std::ostringstream stream;
+    stream << "{\n  \"schemaVersion\":1,\n  \"version\":\"" STUDIO_VERSION
+              "\",\n  \"commit\":\"" STUDIO_BENCH_REVISION "\",\n  \"measuredAt\":\""
+           << std::put_time(&utc, "%Y-%m-%dT%H:%M:%SZ") << "\",\n  \"" << workload << "\":[" << metrics.str()
+           << "\n  ]\n}\n";
+    const auto json = stream.str();
+    if (save) {
+        const fs::path directory(STUDIO_BENCH_RESULTS);
+        fs::create_directories(directory);
+        const auto output = directory / (STUDIO_VERSION "-" STUDIO_BENCH_REVISION ".json");
+        const auto temp = directory / (studio::new_space_id() + L".tmp");
+        std::ofstream file(temp, std::ios::binary);
+        file << json;
+        file.close();
+        if (!file ||
+            !MoveFileExW(temp.c_str(), output.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            std::error_code ec;
+            fs::remove(temp, ec);
+            throw std::runtime_error("Cannot save benchmark report");
+        }
+    }
+    std::cout << json;
+}
 } // namespace bench
 int main(int argc, char** argv) {
-    const bool stress = argc == 2 && std::string_view(argv[1]) == "--stress";
-    const bool ui = argc == 2 && std::string_view(argv[1]) == "--ui-only";
-    if (argc > 1 && !stress && !ui)
+    bool stress = false, ui = false, save = true;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view flag(argv[i]);
+        if (flag == "--stdout")
+            save = false;
+        else if (!stress && !ui && flag == "--stress")
+            stress = true;
+        else if (!stress && !ui && flag == "--ui-only")
+            ui = true;
+        else
+            return 2;
+    }
+    constexpr std::string_view revision(STUDIO_BENCH_REVISION);
+    if ((revision.size() != 40 && revision.size() != 64) ||
+        revision.find_first_not_of("0123456789abcdef") != std::string_view::npos) {
+        std::cerr << "Build in a Git checkout or set STUDIO_BENCH_REVISION to the full commit ID.\n";
         return 2;
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(OleInitialize(nullptr)))
         return 3;
     int result = 0;
     try {
-        std::cout << "metric,unit,samples,median,p95\n";
         if (!ui)
             bench::storage(stress);
         bench::viewport(stress ? 100000 : 1024);
         bench::editor();
         bench::runtime(stress);
+        bench::publish(stress ? "stress" : ui ? "ui" : "standard", save);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         result = 1;

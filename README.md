@@ -139,14 +139,22 @@ The desktop test checks hidden widgets under Explorer. The idle test measures tw
 
 ## Benchmarks
 
-Run from the repository root in an interactive Windows session.
+From the repository root in PowerShell 7, open the included reports in your browser. No build or local server is required.
+
+```powershell
+.\benchmarks\view.ps1 -Open
+```
+
+Run new measurements from the repository root in an interactive Windows session.
 
 ```powershell
 .\benchmarks\run.ps1
-.\benchmarks\run.ps1 -CompareBaseline -Stress -Idle
+.\benchmarks\run.ps1 -CompareBaseline -Stress -Idle -Open
 ```
 
-The first command builds and measures the current Release build. The second also builds 0.6.1 from local Git history, tests large collections, and measures 60 seconds of idle time per version. It uses temporary folders and hidden test windows. Reports go to `out/benchmarks/`. See the [workloads and measured results](benchmarks/README.md). To view the recorded comparison without rebuilding, run `.\benchmarks\summarize.ps1 -Reports .\benchmarks\results\0.7.0 | Format-Table -AutoSize`.
+The first command measures the current Release build. The second also builds 0.6.1 from local Git history, tests large collections and measures 60 seconds of idle time per version.
+
+Each run writes one JSON file per build to [benchmarks/results](benchmarks/results) and refreshes the offline `index.html`. The filename combines the product version and full Git commit. A successful rerun replaces the complete report for that key. Select two builds to compare their medians, p95, resource use and idle behavior. See the [benchmark guide and measured results](benchmarks/README.md).
 
 ## Project layout
 

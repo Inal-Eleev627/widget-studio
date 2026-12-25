@@ -1,38 +1,63 @@
 # Performance tests
 
-Run from the repository root in an interactive Windows x64 session with the [build tools](../README.md#build-from-source) installed. Close other benchmarks first.
+## View reports
+
+From the repository root in PowerShell 7, open the charts for the [included JSON reports](results).
+
+```powershell
+.\benchmarks\view.ps1 -Open
+```
+
+The script generates `benchmarks/results/index.html`. This self-contained file works offline. You can also open [viewer.html](viewer.html) directly and select one or more files with **Open JSON**. Use **EN** or **RU** to switch languages. Files imported in the browser stay in memory until you refresh the page.
+
+Choose a baseline and a build to compare, or select **No comparison** to inspect one build. Switch between **Standard**, **Stress** and **Idle**. Each pair of bars shares a linear scale within its row. The percentage is the change relative to the baseline. Lower times are better. A dash indicates missing data or an undefined percentage. Hover over the numbers to inspect the individual UI runs.
+
+## Run benchmarks
+
+Use PowerShell in an interactive Windows x64 session with the [build tools](../README.md#build-from-source) installed. Run from a Git checkout and close other benchmarks first.
 
 ```powershell
 .\benchmarks\run.ps1
-.\benchmarks\run.ps1 -CompareBaseline -Stress -Idle
+.\benchmarks\run.ps1 -CompareBaseline -Stress -Idle -Open
 ```
-
-The switches are independent.
 
 | Switch | Workload |
 | --- | --- |
 | None | Build the manual `studio_bench` target and run the current Release build |
-| `-CompareBaseline` | Export commit `14ac4c7` (0.6.1) from local Git, compile it with the same harness and compare both builds. Requires that commit in the clone. The older writer can take several minutes. |
-| `-Stress` | Also run the current version with 10,000 files, a 100,000-item in-memory list and 48 hidden test windows |
+| `-CompareBaseline` | Export commit `14ac4c7` (0.6.1) from local Git and compile it with the same harness. The older writer can take several minutes. |
+| `-Stress` | Add 10,000 files, a 100,000-item in-memory list and 48 hidden windows on the current build |
 | `-Idle` | Measure two stationary widgets for 60 seconds per build |
+| `-Open` | Open the updated chart page after saving |
+| `-Reports <directory>` | Use a separate directory for an isolated test |
 
-Results go to `out/benchmarks/`. The comparison writes `baseline.csv`, `current.csv`, `ui-runs.csv` and `comparison.csv`. A speedup above 1 means a lower median time. Optional outputs are `stress.csv` and one idle JSON report per build. Each baseline build uses a fresh subdirectory under `out/benchmarks/`. The test cleans up its own temporary file collection. It leaves the build directories and reports for inspection.
+### Report files
 
-To rerun an individual workload after building, use the commands below.
+The default folder is `benchmarks/results/`. Each measured build has one UTF-8 file named `<version>-<full-commit>.json`. A successful rerun replaces that entire file, including any optional sections. For example, a standard run after a stress run clears the old stress data. Use all desired switches together. Uncommitted edits use the current HEAD key. The archived baseline uses its own revision. The script publishes only after all requested probes pass. The separate build files stay under `out/benchmarks/`.
+
+Schema version 1 records `version`, `commit`, `measuredAt` and the selected workloads. New reports use UTC. The two imported reports retain their original measurement date.
+
+| Section | Contents |
+| --- | --- |
+| `standard` | Full run, with metric names, units, sample counts, median and p95 |
+| `stress` | The same fields for the larger workloads, plus cache and window counts |
+| `ui` | UI timings and, for paired runs, the individual values in `runs` in execution order |
+| `idle` | Duration, CPU time, memory, graphics path and additional draws |
+
+The native executable prints JSON and replaces the same build's report with the selected workload. Use `--stdout` for a probe that leaves saved reports untouched. After a direct executable run, refresh the page with `view.ps1`. The PowerShell runner refreshes it automatically.
 
 ```powershell
 $bin = ".\out\windows-x64\bin\Release"
-& "$bin\studio_bench.exe"
-& "$bin\studio_bench.exe" --ui-only
-& "$bin\studio_bench.exe" --stress
+& "$bin\studio_bench.exe" --stdout
+& "$bin\studio_bench.exe" --ui-only --stdout
+& "$bin\studio_bench.exe" --stress --stdout
 & "$bin\WidgetRuntime.exe" --idle-test | Out-String
 ```
 
 ## Method
 
-Use `--ui-only` for repeated viewport, editor and window measurements without storage operations. With `-CompareBaseline`, `compare-ui.ps1` runs five pairs, alternating which build goes first. For UI workloads, `summarize.ps1` takes the median of the five medians and the median of the five p95 values from `ui-runs.csv`. The two individual full runs supply the storage results.
+The comparison alternates which build runs first across five UI pairs. For each timing, the report stores the median of the five medians and the median of the five p95 values. The viewer and console comparison use these values for UI metrics when available. The two full runs supply storage results. A console speedup above 1 means a lower median time.
 
-The harness warms up each operation once. It reports the median and nearest-rank p95 of elapsed time per operation in microseconds. The CSV includes sample counts. Very short operations use batches of 25, 50 or 500. With fewer than 20 samples the p95 is the slowest sample. Counts are single observations.
+The harness warms up each operation once. It reports the median and nearest-rank p95 of elapsed time per operation in microseconds. The JSON includes sample counts. Very short operations use batches of 25, 50 or 500. With fewer than 20 samples the p95 is the slowest sample. Counts are single observations.
 
 - **Storage** uses 16 spaces, one with 1,024 small numbered text files. Discovery starts with an empty model on a warm filesystem. The unchanged refresh keeps the list. Size sorting reuses the same directory. The manual-order test explicitly saves a slot for every item. The load checks include a comparison with the expected model. Fixture creation and cleanup are outside the timings.
 - **Viewport** uses an 800-pixel canvas with 52 visible cells. Each iteration configures the grid, scrolls and hit-tests the first visible item. Select all includes counting the result.
@@ -44,10 +69,10 @@ The harness warms up each operation once. It reports the median and nearest-rank
 
 ## Results for 0.7.0
 
-Compared with 0.6.1 (`14ac4c7`) on 2026-12-25. [Raw measurements](results/0.7.0) include all five UI pairs, both full runs, the stress run and the idle reports. Recompute the comparison without compiling either build.
+Compared `17bc336` with 0.6.1 (`14ac4c7`) on 2026-12-25. The [saved reports](results) include all five UI pairs, both full runs, the stress run and the idle reports. Recompute the comparison without compiling either build.
 
 ```powershell
-.\benchmarks\summarize.ps1 -Reports .\benchmarks\results\0.7.0 | Format-Table -AutoSize
+.\benchmarks\summarize.ps1 -Before 14ac4c7 -After 17bc336 | Format-Table -AutoSize
 ```
 
 Release x64, MSVC 19.51.36260.0, Windows SDK 10.0.26100.0, Windows build 26300, Balanced power plan. Intel Core Ultra 9 275HX, Intel Graphics 32.0.101.8860 and NVIDIA GeForce RTX 5060 Laptop GPU 32.0.16.1656. The display ran at 2560 × 1600, 165 Hz, 150% scaling. Both versions used hardware Direct3D 11 and DirectComposition in hidden windows.
