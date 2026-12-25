@@ -30,6 +30,7 @@ int main() {
     check(studio::save_spaces({}, config) && studio::load_spaces(config).empty(),
           "deleting the last space persists");
     spaces[0].name = L"  Тест 漢字 = [\"цитата\"]  ";
+    spaces[0].icon_mode=studio::IconMode::Large;
     spaces[0].size = 365;
     spaces[0].closed_title.visible=true;
     spaces[0].closed_title.x=64;
@@ -44,6 +45,7 @@ int main() {
     spaces[0].visible = false;
     check(studio::save_spaces(spaces, config), "save");
     auto restored = studio::load_spaces(config);
+    check(restored.front().icon_mode==studio::IconMode::Large,"icon sizing round trip");
     check(restored.front().custom_rgb==0x38A751,"custom water color round trip");
     check(restored[0].open_shape==spaces[0].open_shape && restored[0].closed_shape==spaces[0].closed_shape,"both shapes persisted");
     check(restored[0].closed_title==spaces[0].closed_title && restored[0].open_title==spaces[0].open_title,"independent title visibility and style");

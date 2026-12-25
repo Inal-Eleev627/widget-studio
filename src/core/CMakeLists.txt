@@ -2,7 +2,7 @@ add_library(studio_core STATIC spaces.cpp spaces.hpp title_style.hpp shape.hpp d
 source_group("Windows Shell" FILES shell_ops.cpp shell_ops.hpp folder_drop.cpp folder_drop.hpp)
 target_include_directories(studio_core PUBLIC ..)
 target_compile_definitions(studio_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(studio_core PUBLIC shell32 user32 ole32 uuid shcore)
+target_link_libraries(studio_core PUBLIC shell32 user32 ole32 oleaut32 uuid shcore)
 studio_target(studio_core)
 if(BUILD_TESTING)
     add_executable(title_style_tests ../../tests/title_style_tests.cpp)

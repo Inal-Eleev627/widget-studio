@@ -42,7 +42,7 @@ struct Selection {
     void navigate(Frame& f, int key, int count, bool ctrl, bool shift) {
         if (!count)
             return;
-        const int cols = static_cast<int>(std::ceil(std::sqrt(static_cast<float>(count))));
+        const int cols = f.grid.columns?f.grid.columns:static_cast<int>(std::ceil(std::sqrt(static_cast<float>(count))));
         int i = focus;
         if (key == VK_HOME || i < 0)
             i = 0;
@@ -67,7 +67,7 @@ struct Selection {
                      std::max(start.y, end.y)};
         f.selected = before;
         for (int i = 0; i < count; ++i) {
-            const auto [x, y, scale] = water::slot(count, i);
+            const auto [x, y, scale] = water::slot(f,count, i);
             if (f.position(x + 40 * scale) >= f.marquee.left && f.position(x - 40 * scale) <= f.marquee.right &&
                 f.position(y + 40 * scale) >= f.marquee.top && f.position(y - 40 * scale) <= f.marquee.bottom) {
                 f.selected.flip(i);

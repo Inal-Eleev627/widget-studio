@@ -61,8 +61,8 @@ struct Params {
 struct Pose {
     float x, y, scale, opacity, angle;
 };
-Pose pose(int i, int n, float t) {
-    auto [x, y, k] = water::slot(n, i);
+Pose pose(int i, int n, float t,const Frame* frame=nullptr) {
+    auto [x, y, k] = frame?water::slot(*frame,n,i):water::slot(n, i);
     auto a = water::pigments[i % 9];
     const float u = smooth(.04f + .019f * ((i * 5) % 9), .77f + .018f * ((i * 5) % 9), t);
     const float arc = std::sin(u * 3.141593f), turn = arc * (.49f + .07f * (i % 5));
@@ -489,9 +489,11 @@ struct Renderer::Impl {
         const float captions = smooth(.72f, .98f, u);
         if (!n)
             text(L"Перетащите файлы сюда", empty.Get(), 400, 400, 485, captions);
-        for (int i = 0; i < n; ++i) {
+        const auto& grid=f.grid;
+        const int shown=grid.columns?std::min(n,grid.rows*grid.columns):n;
+        for (int i = 0; i < shown; ++i) {
             const auto& item = s.items[i];
-            auto v = pose(i, n, u);
+            auto v = pose(i, n, u,&f);
             if (v.opacity <= 0)
                 continue;
             const auto local = D2D1::Matrix3x2F::Rotation(v.angle * 57.29578f) *
@@ -500,7 +502,12 @@ struct Renderer::Impl {
             canvas->SetTransform(local);
             const float size = hovered == i ? 1.06f : 1;
             if (f.selected[i] && captions > 0) {
-                const auto box = D2D1::RoundedRect(D2D1::RectF(-83, -52, 83, 98), 8, 8);
+                auto rect=D2D1::RectF(-83,-52,83,98);
+                if(grid.columns){
+                    const float k=82/grid.icon,x=grid.width*.48f*k,y=grid.height*.48f*k,dy=(grid.height-grid.icon)*.36f*k;
+                    rect=D2D1::RectF(-x,dy-y,x,dy+y);
+                }
+                const auto box = D2D1::RoundedRect(rect, 8, 8);
                 brush->SetColor(D2D1::ColorF(.31f, .68f, 1.f, .31f * captions));
                 canvas->FillRoundedRectangle(box, brush.Get());
                 brush->SetColor(D2D1::ColorF(.76f, .9f, 1.f, .82f * captions));
@@ -517,6 +524,14 @@ struct Renderer::Impl {
                                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             } else
                 text(L"?", title.Get(), 0, 0, 100, v.opacity);
+            if(grid.columns){
+                const float label_scale=grid.font/19.f;
+                const float y=v.y+grid.icon*.5f+grid.font*.36f;
+                canvas->SetTransform(D2D1::Matrix3x2F::Scale(label_scale,label_scale)*
+                    D2D1::Matrix3x2F::Translation(v.x,y)*scale);
+                text(item.name,file_label.Get(),0,12,grid.width*.93f/label_scale,captions);
+                continue;
+            }
             constexpr float labels[]{213, 405, 603, 214, 405, 602, 214, 405, 602};
             const float baseline = (n == 9 ? (i < 3 ? 315.5f : i < 6 ? 470.5f : 631.f) : v.y + 65.f);
             const float shift = n == 9 ? labels[i] - v.x : 0;

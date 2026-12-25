@@ -84,6 +84,7 @@ struct Widget {
     studio::Frame frame, rest_frame;
     RECT work_area{};
     void position_window(bool force);
+    float monitor_scale=1;
     int closed_px = 1, open_px = 1;
     Clock::time_point last_tick = Clock::now();
     float ripple = 1.0F;
@@ -119,6 +120,7 @@ struct App {
     std::vector<std::unique_ptr<Widget>> widgets;
     UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     bool tray = false;
+    int desktop_size=48;
     unsigned writes = 0;
     explicit App(HINSTANCE value, bool testing) : instance(value), test(testing) {}
     ~App() {
@@ -201,6 +203,7 @@ void Widget::place() {
     closed_px = monitor.pixels(space.size);
     open_px = monitor.pixels(space.expanded_size);
     frame.side = std::max(closed_px, open_px) + 2;
+    monitor_scale=monitor.dpi/96.f;
     work_area = monitor.work;
     rest_frame = studio::Frame{frame.side};
     studio::set_diameters(rest_frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space);
@@ -231,6 +234,7 @@ void Widget::render() {
     frame.notify = window;
     frame.progress = static_cast<float>(motion.progress());
     studio::set_diameters(frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space);
+    studio::configure_icons(frame,space,static_cast<float>(open_px),monitor_scale,app.desktop_size);
     position_window(false);
     frame.ripple = ripple;
     if (composed) {
@@ -569,7 +573,7 @@ void Widget::begin_rename() {
     const auto it = std::find_if(space.items.begin(), space.items.end(),
                                  [&](const auto& item) { return item.path == rename_path; });
     const auto slot =
-        studio::water::slot(static_cast<int>(space.items.size()), static_cast<int>(it - space.items.begin()));
+        studio::water::slot(frame,static_cast<int>(space.items.size()), static_cast<int>(it - space.items.begin()));
     POINT pt{static_cast<LONG>(frame.position(slot.x)),
              static_cast<LONG>(frame.position(slot.y + 45 * slot.scale))};
     ClientToScreen(window, &pt);
@@ -891,6 +895,7 @@ bool App::initialize() {
     return true;
 }
 void App::reload() {
+    if(!test) desktop_size=studio::desktop_icon_size();
     // OLE, Shell menus and file operations dispatch nested window messages.
     if (std::any_of(widgets.begin(), widgets.end(),
                     [](const auto& w) { return w->busy || w->target.active() || w->edit; })) {

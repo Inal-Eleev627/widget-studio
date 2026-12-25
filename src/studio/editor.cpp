@@ -45,6 +45,7 @@ enum Action {
     TabShape,
     TabTitle,
     ResetShape,
+    IconMenu,
     Ripple,
     Size,
     OpenSize,
@@ -53,6 +54,7 @@ enum Action {
     Duration,
     Palette,
     ResetTint,
+    IconFirst = 120,
     Row = 200,
     Eye = 300
 };
@@ -291,6 +293,8 @@ struct Editor {
     studio::ShapePad pad;
     bool edit_open = true;
     studio::Shape& outline() { return edit_open ? model.current().open_shape : model.current().closed_shape; }
+    int desktop_size=48;
+    static constexpr const wchar_t* icon_names[]={L"Как на рабочем столе",L"Мелкие",L"Средние",L"Крупные",L"Адаптивные"};
     bool simulating = false;
     POINT preview_hover{-1, -1};
     studio::Frame preview_frame() const {
@@ -305,6 +309,7 @@ struct Editor {
         f.side = std::max(1, static_cast<int>(fit));
         f.progress = static_cast<float>(preview.progress());
         studio::set_diameters(f, c * factor, o * factor, &s);
+        studio::configure_icons(f,s,o*factor,monitor.dpi*factor/96.f,desktop_size);
         if (model.expanded && preview.needs_frame()) {
             f.hover = simulating ? preview_hover : POINT{f.side / 2, f.side / 2};
             f.ripple = std::min(1.f, f.progress * 1.35f);
@@ -507,6 +512,12 @@ struct Editor {
             SolidBrush b(ink);
             g.FillEllipse(&b, s.ripple ? 1622.f : 1592.f, 705.f, 20.f, 20.f);
             hit({1580, 690, 74, 50}, Ripple);
+            text(g,L"Значки",{1270,753,90,52},19,ink);
+            const RectF box{1360,753,287,52};
+            shape(g,box,color(0x343b47),10,color(0x4a5362));
+            text(g,icon_names[static_cast<int>(s.icon_mode)],{1374,753,230,52},18,ink);
+            text(g,L"⌄",{1606,749,32,52},22,blue,false,StringAlignmentCenter);
+            hit(box,IconMenu);
         } else if (model.tab == TabMotion - TabView) {
             text(g, L"Движение воды", {1270, 199, 377, 35}, 23, ink, true);
             slider(g, 270, L"Длительность", std::to_wstring(s.duration) + L" мс", Duration,
@@ -720,6 +731,20 @@ struct Editor {
             const size_t n = static_cast<size_t>(id - Row);
             if (n < model.spaces.size()) {
                 select_space(n);
+            }
+        } else if(id>=IconFirst && id<IconFirst+5){
+            model.current().icon_mode=static_cast<studio::IconMode>(id-IconFirst);
+            model.dirty=true;
+        } else if(id==IconMenu && !isolated){
+            HMENU menu=CreatePopupMenu();
+            if(menu){
+                for(int i=0;i<5;++i)
+                    AppendMenuW(menu,MF_STRING|(i==static_cast<int>(model.current().icon_mode)?MF_CHECKED:0),IconFirst+i,icon_names[i]);
+                POINT p{static_cast<LONG>(1360*sx),static_cast<LONG>(805*sy)};
+                ClientToScreen(window,&p);
+                const int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);
+                DestroyMenu(menu);
+                if(choice)action(choice);
             }
         } else if (id == Palette && !isolated) {
             auto& current = model.current();
@@ -1156,6 +1181,10 @@ bool tests(Editor& e) {
     if (e.model.current().visible)
         return false;
     e.model.current().custom_rgb = 0x336699;
+    e.action(IconFirst+3);
+    if(e.model.current().icon_mode!=studio::IconMode::Large || !e.preview_frame().grid.columns)return false;
+    e.action(IconFirst+4);
+    if(e.preview_frame().grid.columns)return false;
     e.action(ResetTint);
     e.set_slider(Size, 1644);
     if (e.model.current().custom_rgb != -1 || e.model.current().tint != 0 ||
@@ -1273,6 +1302,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
     }
     {
         Editor editor(test || snapshot ? studio::defaults() : studio::load_spaces());
+        if(!test && !snapshot) editor.desktop_size=studio::desktop_icon_size();
         std::error_code config_error;
         if (!test && !snapshot && !std::filesystem::exists(studio::config_path(), config_error))
             for (auto& initial : editor.model.originals)

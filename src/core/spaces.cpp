@@ -2,6 +2,9 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <exdisp.h>
+#include <shlguid.h>
+#include <wrl/client.h>
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -10,6 +13,29 @@
 #include <limits>
 
 namespace studio {
+int desktop_icon_size(){
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IShellWindows> windows;
+    ComPtr<IDispatch> dispatch;
+    ComPtr<IServiceProvider> provider;
+    ComPtr<IShellBrowser> browser;
+    ComPtr<IShellView> view;
+    ComPtr<IFolderView2> folder;
+    VARIANT location{},empty{};
+    location.vt=VT_I4;
+    location.lVal=CSIDL_DESKTOP;
+    long handle=0;
+    int size=0;
+    FOLDERVIEWMODE mode{};
+    if(SUCCEEDED(CoCreateInstance(CLSID_ShellWindows,nullptr,CLSCTX_LOCAL_SERVER,IID_PPV_ARGS(&windows))) &&
+       windows->FindWindowSW(&location,&empty,SWC_DESKTOP,&handle,SWFO_NEEDDISPATCH,&dispatch)==S_OK &&
+       dispatch && SUCCEEDED(dispatch.As(&provider)) &&
+       SUCCEEDED(provider->QueryService(SID_STopLevelBrowser,IID_PPV_ARGS(&browser))) &&
+       SUCCEEDED(browser->QueryActiveShellView(&view)) && view && SUCCEEDED(view.As(&folder)) &&
+       SUCCEEDED(folder->GetViewModeAndIconSize(&mode,&size)) && size>0)
+        return size;
+    return 48;
+}
 namespace {
 constexpr DWORD max_config_bytes = 1024 * 1024;
 bool text_valid(const std::wstring& value, std::size_t limit) {
@@ -31,6 +57,7 @@ bool valid(const Spaces& spaces) {
         if (!valid_id(space.id) || std::find(ids.begin(), ids.end(), space.id) != ids.end())
             return false;
         ids.push_back(space.id);
+        if(space.icon_mode<IconMode::Desktop || space.icon_mode>IconMode::Adaptive) return false;
         if (space.custom_rgb < -1 || space.custom_rgb>0xffffff || !text_valid(space.name, 128) || space.items.size() > max_items || space.size < 1 ||
             space.expanded_size < 1 || space.tint < 0 || space.tint > 4 || space.transparency < 0 ||
             space.transparency > 100 || space.blur < 0 || space.blur > 36 || space.duration < 300 ||
@@ -202,6 +229,9 @@ Spaces load_spaces(const std::filesystem::path& input) {
         for (int i = 0; i < count; ++i) {
             Space space;
             const auto group = section(static_cast<std::size_t>(i));
+            int icons=0;
+            if(number(path,group,L"iconMode",icons) && icons>=0 && icons<=static_cast<int>(IconMode::Adaptive))
+                space.icon_mode=static_cast<IconMode>(icons);
             space.name = read(path, group, L"name");
             number(path,group,L"waterRGB",space.custom_rgb);
             if(!number(path,group,L"expandedSize",space.expanded_size)) {
@@ -282,6 +312,7 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
                  write_text(temporary, group, L"closedTitle", s.closed_title.encode()) &&
                  write_text(temporary, group, L"openTitle", s.open_title.encode()) &&
                  write_number(temporary, group, L"expandedSize", s.expanded_size) &&
+                 write_number(temporary, group, L"iconMode", static_cast<int>(s.icon_mode)) &&
                  write_number(temporary, group, L"waterRGB", s.custom_rgb) &&
                  write_number(temporary, group, L"tint", s.tint) &&
                  write_number(temporary, group, L"transparency", s.transparency) &&

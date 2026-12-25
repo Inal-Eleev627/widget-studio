@@ -41,6 +41,22 @@ int main() {
     circle.closed_shape.radii.fill(.5f);
     set_diameters(edge, 140, 1000, &circle);
     expect(fit_center(edge, desktop, {0, -80}).y == -45, "fit the actual custom boundary");
+    Space fixed;
+    expect(fixed.icon_mode==IconMode::Desktop,"default never scales with the water");
+    fixed.items.resize(9);
+    Frame sizes{1200,1.f};
+    for(float width:{600.f,1100.f}){
+        set_diameters(sizes,180,width,&fixed);
+        configure_icons(sizes,fixed,width,1.5f,42);
+        expect(std::abs(sizes.grid.icon*sizes.content_zoom*sizes.side/800-63)<.01f,"native desktop icon size");
+        fixed.icon_mode=IconMode::Large;
+        configure_icons(sizes,fixed,width,1.5f,42);
+        expect(std::abs(sizes.grid.icon*sizes.content_zoom*sizes.side/800-144)<.01f,"fixed large icon");
+        fixed.icon_mode=IconMode::Desktop;
+    }
+    fixed.icon_mode=IconMode::Adaptive;
+    configure_icons(sizes,fixed,1100,1.5f,42);
+    expect(!sizes.grid.columns,"adaptive layout keeps reference spacing");
     Space water;
     water.items.resize(9);
     Frame shape{800, 1.f};

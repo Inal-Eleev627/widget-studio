@@ -13,7 +13,10 @@ struct Item {
     int sample = -1;   // 0..8 = artwork for the starter set
     bool operator==(const Item&) const = default;
 };
+enum class IconMode { Desktop, Small, Medium, Large, Adaptive };
+int desktop_icon_size();
 struct Space {
+    IconMode icon_mode=IconMode::Desktop;
     std::wstring name = L"Студия";
     std::vector<Item> items;
     int x = -1, y = -1;    // center in screen pixels, pair (-1,-1) means auto-place
