@@ -5,6 +5,7 @@
 #include "core/shell_ops.hpp"
 #include "core/folder_drop.hpp"
 #include "selection.hpp"
+#include "file_tooltip.hpp"
 #include "core/diameters.hpp"
 #include <commctrl.h>
 #include <utility>
@@ -110,7 +111,8 @@ struct Widget {
     bool create();
     void place();
     void render();
-    void enter(POINT point);
+    int enter(POINT point);
+    void update_tooltip(int hit);
     void leave();
     void animate();
     void advance(double elapsed);
@@ -128,6 +130,7 @@ struct App {
     HWND control = nullptr;
     HWND desktop = nullptr;
     studio::Renderer renderer;
+    studio::FileTooltip tooltip;
     studio::Spaces spaces; // Input fixture for the hidden test host.
     size_t space_count = 0;
     bool reloading = false;
@@ -169,6 +172,7 @@ bool Widget::matches(const studio::Space& value) const {
     return settings == space && value.items == space.items;
 }
 Widget::~Widget() {
+    app.tooltip.dismiss(window);
     pacer.stop();
     app.renderer.detach(window);
     if (edit)
@@ -197,6 +201,7 @@ bool Widget::create() {
         target.attach(
             window, [this] { return &space; }, [this] { folder_updated(); },
             [this](POINT local) {
+                app.tooltip.dismiss(window);
                 if (!studio::inside(frame, local))
                     return false;
                 enter(local);
@@ -212,6 +217,7 @@ bool Widget::create() {
     return true;
 }
 void Widget::place() {
+    app.tooltip.dismiss(window);
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     if (space.x == -1 && space.y == -1) {
@@ -297,25 +303,36 @@ void Widget::animate() {
     last_tick = Clock::now();
     timer = pacer.start(window);
 }
-void Widget::enter(POINT point) {
+int Widget::enter(POINT point) {
     if (grace) {
         KillTimer(window, leave_timer);
         grace = false;
     }
-    const int old_item = studio::item_at(space, frame, frame.hover);
+    const POINT previous = frame.hover;
     frame.hover = point;
+    int hit = -1;
     if (!hovered) {
         hovered = true;
         motion.set_expanded(true);
         if (space.ripple)
             ripple = 0.0F;
         render();
-    } else if (!timer && old_item != studio::item_at(space, frame, point)) {
-        render();
+    } else if (!timer) {
+        hit = studio::item_at(space, frame, point);
+        if (hit != studio::item_at(space, frame, previous))
+            render();
     }
     animate();
+    return hit;
+}
+void Widget::update_tooltip(int hit) {
+    if (hit >= 0 && hovered && !grace && !busy && !edit && !pressed && !target.active())
+        app.tooltip.hover(window, frame.hover, space.items[hit]);
+    else
+        app.tooltip.dismiss(window);
 }
 void Widget::leave() {
+    app.tooltip.dismiss(window);
     tracking = false;
     if (!grace && hovered)
         grace = SetTimer(window, leave_timer, 180, nullptr) != 0;
@@ -330,6 +347,8 @@ void Widget::advance(double elapsed) {
     if (!motion.needs_frame() && ripple >= 1.0F && timer) {
         pacer.stop();
         timer = false;
+        // The last frame can reveal a file under a stationary pointer.
+        update_tooltip(studio::item_at(space, frame, frame.hover));
     }
 }
 void Widget::cancel_arrangement() {
@@ -450,6 +469,7 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
     }
     if (studio::inside(frame, point)) {
         if (studio::on_anchor(frame, point)) {
+            app.tooltip.dismiss(window);
             if (hovered) {
                 hovered = false;
                 motion.set_expanded(false);
@@ -457,8 +477,10 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
                 animate();
             }
             SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
-        } else
-            enter(point);
+        } else {
+            const int hit = enter(point);
+            update_tooltip((keys & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON)) ? -1 : hit);
+        }
         if (!tracking) {
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
             tracking = TrackMouseEvent(&track) != FALSE;
@@ -530,6 +552,7 @@ void Widget::sync(bool force) {
         folder_updated();
 }
 void Widget::folder_updated() {
+    app.tooltip.dismiss(window);
     selection.reset(frame);
     frame.cut.reset();
     frame.row = std::min(frame.row, frame.overflow(static_cast<int>(space.items.size())));
@@ -856,7 +879,15 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
     if (studio::shell::menu_message(message, wparam, lparam, result))
         return result;
     switch (message) {
+    case WM_NOTIFY:
+        if (lparam)
+            app.tooltip.shown(*reinterpret_cast<const NMHDR*>(lparam));
+        break;
+    case studio::FileTooltip::ready:
+        app.tooltip.update(window);
+        return 0;
     case studio::folder_change:
+        app.tooltip.dismiss(window);
         studio::FolderWatch::receive(wparam, lparam);
         if (!app.test) {
             KillTimer(window, 3);
@@ -878,6 +909,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
+        app.tooltip.dismiss(window);
         if (message == WM_SYSKEYDOWN && wparam != VK_RETURN)
             break;
         if (pressed && pressed_item >= 0) {
@@ -914,12 +946,14 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         return studio::inside(frame, point) ? HTCLIENT : HTTRANSPARENT;
     }
     case WM_MOUSEWHEEL: {
+        app.tooltip.dismiss(window);
         POINT p{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
         ScreenToClient(window, &p);
         if (!edit && !busy && !pressed && studio::inside(frame, p) &&
             frame.wheel(GET_WHEEL_DELTA_WPARAM(wparam), static_cast<int>(space.items.size()))) {
             frame.hover = p;
             render();
+            update_tooltip(studio::item_at(space, frame, p));
         }
         return 0;
     }
@@ -930,6 +964,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         leave();
         return 0;
     case WM_LBUTTONDBLCLK: {
+        app.tooltip.dismiss(window);
         const int i = studio::item_at(space, frame, {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
         if (i >= 0 && !busy) {
             if (!frame.selected[i])
@@ -941,6 +976,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     }
     case WM_LBUTTONDOWN: {
+        app.tooltip.dismiss(window);
         if (busy)
             return 0;
         focus_window();
@@ -978,6 +1014,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         }
         return 0;
     case WM_CANCELMODE:
+        app.tooltip.dismiss(window);
         if (arranging)
             cancel_arrangement();
         break;
@@ -993,6 +1030,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         pressed = moving = marquee = false;
         return 0;
     case WM_RBUTTONDOWN:
+        app.tooltip.dismiss(window);
         focus_window();
         return 0;
     case WM_RBUTTONUP: {
@@ -1002,6 +1040,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     }
     case WM_CONTEXTMENU:
+        app.tooltip.dismiss(window);
         if (!busy && !edit) {
             busy = true;
             context({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
@@ -1073,6 +1112,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     }
     case WM_DESTROY:
+        app.tooltip.dismiss(window);
         pacer.stop();
         KillTimer(window, leave_timer);
         timer = grace = false;
@@ -1386,6 +1426,37 @@ int test_runtime(HINSTANCE instance) {
         return 8;
     if (!(GetClassLongPtrW(widget.window, GCL_STYLE) & CS_DBLCLKS))
         return 50;
+    // Find a registered native tool on this thread without moving the real pointer.
+    const auto registered_tip = [&]() {
+        TOOLINFOW tool{sizeof(tool)};
+        wchar_t label[512]{};
+        tool.lpszText = label;
+        tool.hwnd = widget.window;
+        tool.uId = 1;
+        HWND tip = nullptr;
+        while ((tip = FindWindowExW(nullptr, tip, TOOLTIPS_CLASSW, nullptr))) {
+            if (GetWindowThreadProcessId(tip, nullptr) == GetCurrentThreadId() &&
+                SendMessageW(tip, TTM_GETTOOLINFOW, 0, reinterpret_cast<LPARAM>(&tool)))
+                return tip;
+        }
+        return static_cast<HWND>(nullptr);
+    };
+    if (registered_tip())
+        return 90;
+    const auto sample_item = widget.space.items[0];
+    widget.space.items[0] = {L"Long & unabridged document name.txt",
+                             L"C:\\Sample\\Long & unabridged document name.txt", -1};
+    SendMessageW(widget.window, WM_MOUSEMOVE, 0, center);
+    if (!registered_tip() || widget.frame.selected.any() || widget.frames != open_frames)
+        return 91;
+    SendMessageW(widget.window, WM_MOUSELEAVE, 0, 0);
+    if (registered_tip())
+        return 92;
+    SendMessageW(widget.window, WM_MOUSEMOVE, 0, center);
+    SendMessageW(widget.window, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+    if (registered_tip())
+        return 93;
+    widget.space.items[0] = sample_item;
     SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, center);
     SendMessageW(widget.window, WM_LBUTTONUP, 0, center);
     if (!widget.frame.selected[0] || widget.activations || other.frame.selected.any())

@@ -2,7 +2,7 @@
 
 Group files, folders, and shortcuts into **spaces** on your Windows desktop. Hover over a drop to see its contents. Move the pointer away and the icons fold back into a drop of water.
 
-[**Download Widget Studio 0.7.0 for Windows x64 (ZIP)**](https://github.com/Inal-Eleev627/widget-studio/releases/download/v0.7.0/WidgetStudio-0.7.0-x64.zip) · [Release notes](https://github.com/Inal-Eleev627/widget-studio/releases/tag/v0.7.0)
+[**Download Widget Studio 0.7.1 for Windows x64 (ZIP)**](https://github.com/Inal-Eleev627/widget-studio/releases/download/v0.7.1/WidgetStudio-0.7.1-x64.zip) · [Release notes](https://github.com/Inal-Eleev627/widget-studio/releases/tag/v0.7.1)
 
 ![The Design space expands under the pointer, reveals eight items, and collapses when the pointer leaves](docs/media/drop.gif)
 
@@ -72,6 +72,7 @@ Choose **Collapsed** or **Expanded** to edit the outline and title for that stat
 
 ### On the desktop
 
+- **Inspect a file.** Rest the pointer on an icon or its label to see the full display name and details from Windows. The fields depend on the file type. You can also hover over folders and shortcuts.
 - **Move a space.** Drag the small bubble at the top of a collapsed drop. Near a screen edge, the drop expands toward available space and returns to its saved position.
 - **Arrange icons.** Drag an item to an empty spot or onto another item to swap them. Scrollable rows snap to cells. Drag beyond the outline to transfer files through Explorer.
 - **Sort.** Right-click the water and choose **Sort by**. Sort by name, size, type, or date modified in either direction. Folders come first. Moving an icon switches back to manual order.

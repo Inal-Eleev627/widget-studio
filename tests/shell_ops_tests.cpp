@@ -109,6 +109,11 @@ int main() {
                 output << "second sandbox payload";
             }
 
+            const auto details = studio::shell::info_tip(first.wstring());
+            check(!details.empty() && details.find(L'\n') != std::wstring::npos,
+                  "Windows supplies multiline info for a real Unicode file");
+            check(studio::shell::info_tip((source / L"missing").wstring()).empty(),
+                  "missing files have no Shell details");
             check(!studio::shell::data_object({}), "empty selection has no shell data object");
             check(!studio::shell::folder_target(nullptr, sandbox.directory / L"missing"),
                   "missing folder rejected");

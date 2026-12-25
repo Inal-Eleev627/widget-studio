@@ -1,4 +1,4 @@
-Widget Studio 0.7.0  /  Windows x64
+Widget Studio 0.7.1  /  Windows x64
 
 Turn a folder into a drop
 
@@ -62,6 +62,9 @@ Moving an icon switches back to manual order.
 Drag an icon to free space inside the drop or onto another icon to swap them.
 Scrollable rows snap to cells. Press Esc to cancel. Drag outside the outline to
 transfer files using Explorer.
+
+Hover over an icon or label to see its full name and available Windows
+details. This also works for folders and shortcuts.
 
 Click once to select. Double-click or press Enter to open. Ctrl toggles an
 item, Shift extends the selection. Drag over blank water for a selection box.

@@ -1,5 +1,6 @@
 add_executable(WidgetRuntime WIN32 runtime.cpp selection.hpp runtime.manifest ../platform/frame_pacer.cpp ../platform/frame_pacer.hpp ../platform/frame_cadence.hpp)
 studio_target(WidgetRuntime)
+target_sources(WidgetRuntime PRIVATE file_tooltip.cpp file_tooltip.hpp)
 studio_app_resources(WidgetRuntime WidgetRuntime.exe)
 target_compile_definitions(WidgetRuntime PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(WidgetRuntime PRIVATE studio_graphics studio_core studio_drop user32 gdi32 shell32 ole32 uuid comctl32 psapi shcore)

@@ -12,8 +12,40 @@ void check(bool value, const char* message) {
         ++failures;
     }
 }
+
+void check_peer_notifications() {
+    // FindWindow must never route test notifications to a running copy of Widget Studio.
+    const auto original = GetThreadDesktop(GetCurrentThreadId());
+    const auto name = L"WidgetStudioPeers-" + std::to_wstring(GetCurrentProcessId());
+    const auto desktop = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    if (!desktop || !SetThreadDesktop(desktop)) {
+        check(false, "isolate peer windows");
+        if (desktop)
+            CloseDesktop(desktop);
+        return;
+    }
+    for (bool runtime : {true, false}) {
+        WNDCLASSW type{};
+        type.lpfnWndProc = DefWindowProcW;
+        type.hInstance = GetModuleHandleW(nullptr);
+        type.lpszClassName = runtime ? studio::runtime_class : studio::studio_class;
+        check(RegisterClassW(&type) != 0, "register peer control");
+        const HWND peer = CreateWindowExW(0, type.lpszClassName, L"", 0, 0, 0, 0, 0, nullptr, nullptr,
+                                          type.hInstance, nullptr);
+        check(peer && studio::launch_peer(runtime), "notify existing hidden peer");
+        const UINT id = runtime ? studio::reload_message : studio::raise_message;
+        MSG message{};
+        check(peer && PeekMessageW(&message, peer, id, id, PM_REMOVE),
+              runtime ? "runtime receives reload" : "editor receives raise");
+        DestroyWindow(peer);
+        UnregisterClassW(type.lpszClassName, type.hInstance);
+    }
+    check(SetThreadDesktop(original) != FALSE, "restore test desktop");
+    CloseDesktop(desktop);
+}
 } // namespace
 int main() {
+    check_peer_notifications();
     auto spaces = studio::defaults();
     check(spaces.size() == 3, "three defaults");
     check(spaces[0].name == L"Студия" && spaces[0].items.size() == 9, "starter set");
@@ -207,28 +239,6 @@ int main() {
           "swapped shortcuts survive a restart in a scrollable folder");
     space.name = L"invalid\nname";
     check(!studio::save_spaces({space}, config), "reject multiline values");
-    WNDCLASSW runtimeClass{};
-    runtimeClass.lpfnWndProc = DefWindowProcW;
-    runtimeClass.hInstance = GetModuleHandleW(nullptr);
-    runtimeClass.lpszClassName = studio::runtime_class;
-    check(RegisterClassW(&runtimeClass) != 0, "register runtime control");
-    const HWND runtime = CreateWindowExW(0, studio::runtime_class, L"", 0, 0, 0, 0, 0, nullptr, nullptr,
-                                         runtimeClass.hInstance, nullptr);
-    check(runtime != nullptr && studio::launch_peer(true), "notify existing hidden runtime");
-    MSG message{};
-    check(PeekMessageW(&message, runtime, studio::reload_message, studio::reload_message, PM_REMOVE) != FALSE,
-          "runtime receives reload");
-    DestroyWindow(runtime);
-    UnregisterClassW(studio::runtime_class, runtimeClass.hInstance);
-    runtimeClass.lpszClassName = studio::studio_class;
-    check(RegisterClassW(&runtimeClass) != 0, "register editor control");
-    const HWND editor = CreateWindowExW(0, studio::studio_class, L"", 0, 0, 0, 0, 0, nullptr, nullptr,
-                                        runtimeClass.hInstance, nullptr);
-    check(editor != nullptr && studio::launch_peer(false), "notify existing editor");
-    check(PeekMessageW(&message, editor, studio::raise_message, studio::raise_message, PM_REMOVE) != FALSE,
-          "editor receives raise");
-    DestroyWindow(editor);
-    UnregisterClassW(studio::studio_class, runtimeClass.hInstance);
     studio::Spaces many(128);
     auto& large = many.back();
     check(studio::ensure_folder(large, config), "large folder");

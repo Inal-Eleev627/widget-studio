@@ -399,6 +399,17 @@ bool context(HWND owner, const Paths& paths, POINT screen) {
     return invoke(owner, menu.Get(), MAKEINTRESOURCEA(selected - 1), MAKEINTRESOURCEW(selected - 1), screen);
 }
 
+std::wstring info_tip(const std::wstring& path) {
+    auto file = item(std::filesystem::path(path).make_preferred().native());
+    ComPtr<IQueryInfo> query;
+    if (!file || FAILED(file->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(&query))))
+        return {};
+    PWSTR raw = nullptr;
+    const auto hr = query->GetInfoTip(QITIPF_USESLOWTIP, &raw);
+    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> text(raw, CoTaskMemFree);
+    return SUCCEEDED(hr) && text ? std::wstring(text.get()) : std::wstring{};
+}
+
 bool properties(HWND owner, const Paths& paths) {
     auto menu = context_menu(owner, paths);
     return menu && invoke(owner, menu.Get(), "properties", L"properties", POINT{});

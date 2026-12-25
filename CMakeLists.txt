@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(WidgetStudio VERSION 0.7.0 LANGUAGES CXX)
+project(WidgetStudio VERSION 0.7.1 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
     set_property(GLOBAL PROPERTY USE_FOLDERS ON)
@@ -74,7 +74,7 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
     if(BUILD_TESTING)
         set_property(TARGET numeric_value_tests drop_motion_tests drop_layout_tests drop_render_tests spaces_tests
                      shape_tests title_style_tests shell_ops_tests windows_graphics_smoke app_icon_tests
-                     startup_tests startup_runtime frame_pacer_tests conversion_tests explorer_menu_tests
+                     startup_tests startup_runtime frame_pacer_tests conversion_tests explorer_menu_tests file_tooltip_tests
                      PROPERTY FOLDER "04 Tests")
         foreach(mode Continuous Experimental Nightly NightlyMemoryCheck)
             if(TARGET ${mode})

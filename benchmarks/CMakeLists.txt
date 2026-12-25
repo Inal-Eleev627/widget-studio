@@ -1,6 +1,9 @@
 add_executable(studio_bench EXCLUDE_FROM_ALL main.cpp metrics.hpp editor_bench.cpp runtime_bench.cpp
     ../src/studio/startup.cpp ../src/platform/explorer_menu.cpp ../src/platform/frame_pacer.cpp)
 studio_target(studio_bench)
+if(EXISTS "${PROJECT_SOURCE_DIR}/src/runtime/file_tooltip.cpp")
+    target_sources(studio_bench PRIVATE ../src/runtime/file_tooltip.cpp)
+endif()
 studio_app_resources(studio_bench studio_bench.exe)
 target_link_libraries(studio_bench PRIVATE studio_graphics studio_drop comctl32 psapi gdiplus comdlg32
     advapi32 version)
