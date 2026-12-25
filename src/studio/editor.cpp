@@ -1,4 +1,5 @@
 #include "core/spaces.hpp"
+#include "resize_cache.hpp"
 #include "core/folder_drop.hpp"
 #include "graphics/drop_renderer.hpp"
 #include "widgets/drop/motion.hpp"
@@ -318,7 +319,20 @@ struct Editor {
         hit({619, 849, 165, 57}, Closed);
         hit({784, 849, 185, 57}, Expanded);
     }
+    bool sizing=false;
+    unsigned paints=0;
+    studio::ResizeCache cache;
+    void display(HDC dc,int width,int height) {
+        if(sizing && cache.copy(dc,width,height)) return;
+        HDC buffer=cache.prepare(dc,width,height);
+        {
+            Graphics frame(buffer?buffer:dc);
+            paint(frame,width,height);
+        }
+        if(buffer) cache.copy(dc,width,height);
+    }
     void paint(Graphics& g, int width, int height) {
+        ++paints;
         sx = static_cast<float>(width) / base_width;
         sy = static_cast<float>(height) / base_height;
         g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -858,11 +872,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         RECT r{};
         GetClientRect(window, &r);
         if (r.right > 0 && r.bottom > 0) {
-            Bitmap buffer(r.right, r.bottom, PixelFormat32bppPARGB);
-            Graphics frame(&buffer);
-            e->paint(frame, r.right, r.bottom);
-            Graphics screen(dc);
-            screen.DrawImage(&buffer, 0, 0);
+            e->display(dc,r.right,r.bottom);
         }
         EndPaint(window, &ps);
         return 0;
@@ -895,6 +905,13 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             e->status = L"Содержимое папки обновлено";
             e->invalidate();
         }
+        return 0;
+    case WM_ENTERSIZEMOVE:
+        e->sizing=true;
+        return 0;
+    case WM_EXITSIZEMOVE:
+        e->sizing=false;
+        e->invalidate();
         return 0;
     case WM_SIZE:
         e->invalidate();
@@ -1024,6 +1041,20 @@ bool save_snapshot(Editor& editor, const wchar_t* path) {
 }
 bool tests(Editor& e) {
     e.isolated = true;
+    HDC dc=CreateCompatibleDC(nullptr);
+    HBITMAP image=CreateBitmap(1720,1000,1,32,nullptr);
+    auto previous=SelectObject(dc,image);
+    e.display(dc,1200,680);
+    const auto full=e.paints;
+    e.sizing=true;
+    for(int i=1;i<=12;++i) e.display(dc,1200+i*20,680+i*8);
+    const bool reused=e.paints==full;
+    e.sizing=false;
+    e.display(dc,1440,776);
+    SelectObject(dc,previous);
+    DeleteObject(image);
+    DeleteDC(dc);
+    if(!full || !reused || e.paints!=full+1) return false;
     e.model = Model(studio::defaults());
     const auto original = e.model.spaces.size();
     e.status = L"stale";
@@ -1058,7 +1089,7 @@ bool tests(Editor& e) {
     if (e.model.current().name == another_name)
         return false;
     e.action(Row + 2);
-    POINT context_point{300, 160};
+    POINT context_point{static_cast<LONG>(300*e.sx), static_cast<LONG>(165*e.sy)};
     ClientToScreen(e.window, &context_point);
     e.context_menu(context_point);
     if (e.model.selected != 0 || !e.key_action(VK_APPS, false, false) || !e.key_action(VK_F10, false, true))
