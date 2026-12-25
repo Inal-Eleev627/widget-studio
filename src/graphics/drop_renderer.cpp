@@ -464,10 +464,19 @@ struct Renderer::Impl {
             const float size = anchor_size(f), a = 1.f - smooth(.08f, .23f, u);
             auto dot = D2D1::Ellipse(D2D1::Point2F(static_cast<float>(point.x), static_cast<float>(point.y)),
                                      size, size);
-            brush->SetColor(D2D1::ColorF(0xf45454, a));
-            canvas->FillEllipse(dot, brush.Get());
-            brush->SetColor(D2D1::ColorF(0xffded8, .8f * a));
-            canvas->DrawEllipse(dot, brush.Get(), 1.f);
+            // The tinted water remains visible through the grip. Light catches its upper-left rim.
+            auto highlight = [&](float dx, float dy, float rx, float ry, unsigned color, float opacity) {
+                const auto p = D2D1::Point2F(dot.point.x + size * dx, dot.point.y + size * dy);
+                brush->SetColor(D2D1::ColorF(color, a * opacity));
+                canvas->FillEllipse(D2D1::Ellipse(p, size * rx, size * ry), brush.Get());
+            };
+            highlight(0, .10f, 1.08f, 1.08f, 0x0c2341, .28f);
+            highlight(0, 0, 1, 1, 0x95dcff, .20f);
+            highlight(.07f, .54f, .56f, .23f, 0xb8edff, .36f);
+            brush->SetColor(D2D1::ColorF(0xd7f2ff, .76f * a));
+            canvas->DrawEllipse(dot, brush.Get(), std::clamp(size * .14f, .8f, 1.3f));
+            highlight(-.31f, -.41f, .29f, .22f, 0xf6fdff, .95f);
+            highlight(.24f, -.56f, .10f, .10f, 0xffffff, .72f);
             require(canvas->EndDraw());
             return;
         }
