@@ -1,4 +1,4 @@
-#include "spaces.hpp"
+#include "desktop_folder.hpp"
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -34,6 +34,12 @@ static Microsoft::WRL::ComPtr<IFolderView2> desktop_view() {
         SUCCEEDED(browser->QueryActiveShellView(&view)) && view && SUCCEEDED(view.As(&folder)))
         return folder;
     return {};
+}
+void refresh_desktop_view() {
+    auto folder = desktop_view();
+    Microsoft::WRL::ComPtr<IShellView> view;
+    if (folder && SUCCEEDED(folder.As(&view)))
+        view->Refresh();
 }
 int desktop_icon_size() {
     auto folder = desktop_view();

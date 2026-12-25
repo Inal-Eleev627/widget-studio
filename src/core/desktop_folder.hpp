@@ -10,6 +10,7 @@ Desktops desktop_paths();
 std::filesystem::path storage_volume(const std::filesystem::path& folder,
                                      const std::filesystem::path& config);
 void locate_desktop_icon(Space& space);
+void refresh_desktop_view();
 class ConfigUpdate {
     HANDLE mutex = nullptr;
 
@@ -18,6 +19,7 @@ class ConfigUpdate {
     ConfigUpdate(const ConfigUpdate&) = delete;
     ConfigUpdate& operator=(const ConfigUpdate&) = delete;
     ~ConfigUpdate();
+    void release();
     explicit operator bool() const { return mutex != nullptr; }
 };
 using CreateDirectoryRequest = bool (*)(const std::filesystem::path&);

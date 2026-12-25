@@ -49,10 +49,12 @@ ConfigUpdate::ConfigUpdate() {
         }
     }
 }
-ConfigUpdate::~ConfigUpdate() {
+ConfigUpdate::~ConfigUpdate() { release(); }
+void ConfigUpdate::release() {
     if (mutex) {
         ReleaseMutex(mutex);
         CloseHandle(mutex);
+        mutex = nullptr;
     }
 }
 Desktops desktop_paths() { return {known(FOLDERID_Desktop), known(FOLDERID_PublicDesktop)}; }
@@ -117,7 +119,15 @@ void retarget(Spaces& spaces, const fs::path& from, const fs::path& to) {
         }
 }
 void notify_move(const fs::path& from, const fs::path& to) {
-    SHChangeNotify(SHCNE_RENAMEFOLDER, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, from.c_str(), to.c_str());
+    // Explorer can miss a rename that crosses folder views. Notify both parents
+    // and finish delivery before the short-lived conversion process exits.
+    SHChangeNotify(SHCNE_RMDIR, SHCNF_PATHW, from.c_str(), nullptr);
+    SHChangeNotify(SHCNE_MKDIR, SHCNF_PATHW, to.c_str(), nullptr);
+    SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, from.parent_path().c_str(), nullptr);
+    SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW | SHCNF_FLUSH, to.parent_path().c_str(), nullptr);
+    const auto desktop = desktop_paths();
+    if (desktop.contains(from) || desktop.contains(to))
+        refresh_desktop_view();
 }
 // A duplicate can reference another space's files. Materialize those references
 // as shortcuts without moving their targets or replacing a real file.
@@ -253,6 +263,7 @@ Conversion convert_folder(const fs::path& input, const Desktops& desktop, const 
         if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_HIDDEN))
             SetFileAttributesW(target.c_str(), attr & ~FILE_ATTRIBUTE_HIDDEN);
     }
+    guard.release();
     notify_move(source, target);
     return Conversion::Done;
 }
@@ -320,6 +331,7 @@ static Conversion restore_checked(const std::wstring& id, const Desktops& deskto
         return Conversion::SaveFailed;
     }
     links.created.clear();
+    guard.release();
     notify_move(source, target);
     return Conversion::Done;
 }
