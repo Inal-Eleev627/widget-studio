@@ -296,7 +296,7 @@ struct Editor {
         const auto frame = preview_frame();
         POINT local{client.x - static_cast<int>(782 * sx - frame.side * .5f),
                     client.y - static_cast<int>(487 * sy - frame.side * .5f)};
-        const bool over = studio::inside(frame, local) && client.y < 849 * sy;
+        const bool over = studio::inside(frame, local) && !studio::on_anchor(frame,local) && client.y < 849 * sy;
         if (over != model.expanded) {
             preview_hover = local;
             transition(over);
@@ -483,6 +483,8 @@ struct Editor {
             text(g, L"Наведение раскрывает пространство.", {1270, 377, 377, 35}, 18, muted);
             text(g, L"Уход курсора собирает каплю.", {1270, 414, 377, 35}, 18, muted);
             text(g, L"В покое анимация не расходует CPU.", {1270, 451, 377, 35}, 17, muted);
+            text(g,L"Красная точка сверху позволяет",{1270,509,377,33},18,ink);
+            text(g,L"передвинуть свёрнутую каплю.",{1270,543,377,33},18,ink);
         } else {
             button(g, {1270, 196, 182, 50}, L"В покое", Closed, !edit_open);
             button(g, {1465, 196, 182, 50}, L"Раскрыто", Expanded, edit_open);

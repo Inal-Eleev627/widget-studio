@@ -19,6 +19,8 @@ int main() {
     expect(item_at(water,shape,{307,326})==0,"icons fit the drawn outline");
     Frame f{800};
     set_diameters(f,600,300);
+    expect(on_anchor(f,anchor_point(f)) && !on_anchor(f,{400,400}),"collapsed drag handle");
+    expect(!on_anchor(shape,anchor_point(shape)),"no open handle");
     expect(inside(f,{665,400}),"independent large closed size");
     f.progress=1;
     set_diameters(f,600,300);

@@ -41,6 +41,9 @@ class Renderer {
     struct Impl;
     std::unique_ptr<Impl> p;
 };
+POINT anchor_point(const Frame& f);
+float anchor_size(const Frame& f);
+bool on_anchor(const Frame& f, POINT p);
 bool inside(const Frame& frame, POINT pt);
 int item_at(const Space& space, const Frame& frame, POINT pt); // -1 when none
 } // namespace studio

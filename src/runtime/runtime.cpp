@@ -333,7 +333,15 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
         return;
     }
     if (studio::inside(frame, point)) {
-        enter(point);
+        if(studio::on_anchor(frame,point)){
+            if(hovered){
+                hovered=false;
+                motion.set_expanded(false);
+                ripple=1.f;
+                animate();
+            }
+            SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));
+        } else enter(point);
         if (!tracking) {
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
             tracking = TrackMouseEvent(&track) != FALSE;
@@ -1093,11 +1101,15 @@ int test_runtime(HINSTANCE instance) {
     widget.advance(2.0);
     if (widget.timer || widget.motion.progress() != 0.0 || app.writes)
         return 10;
+    const auto handle=studio::anchor_point(widget.frame);
+    const auto grip=MAKELPARAM(handle.x,handle.y);
+    SendMessageW(widget.window,WM_MOUSEMOVE,0,grip);
+    if(widget.timer || widget.hovered || !studio::inside(widget.frame,handle)) return 25;
     const POINT old_center{widget.space.x, widget.space.y};
     app.spaces[0].tint = 4; // Simulate an editor update arriving during a drag.
-    SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, center);
-    SendMessageW(widget.window, WM_MOUSEMOVE, MK_LBUTTON,
-                 MAKELPARAM(widget.frame.side / 2 + 30, widget.frame.side / 2 + 20));
+    SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, grip);
+    SendMessageW(widget.window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(handle.x+30,handle.y+20));
+    if(!widget.moving || widget.motion.progress()!=0.)return 26;
     SendMessageW(widget.window, WM_LBUTTONUP, 0, center);
     if (widget.space.x != old_center.x + 30 || widget.space.y != old_center.y + 20)
         return 12;

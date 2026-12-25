@@ -380,8 +380,19 @@ struct Renderer::Impl {
     }
     void content(const Space& s, const Frame& f) {
         const float u = f.progress;
-        if (u <= .24f)
+        if(u<=.24f){
+            canvas->BeginDraw();
+            canvas->SetTransform(D2D1::Matrix3x2F::Identity());
+            const auto point=anchor_point(f);
+            const float size=anchor_size(f), a=1.f-smooth(.08f,.23f,u);
+            auto dot=D2D1::Ellipse(D2D1::Point2F(static_cast<float>(point.x),static_cast<float>(point.y)),size,size);
+            brush->SetColor(D2D1::ColorF(0xf45454,a));
+            canvas->FillEllipse(dot,brush.Get());
+            brush->SetColor(D2D1::ColorF(0xffded8,.8f*a));
+            canvas->DrawEllipse(dot,brush.Get(),1.f);
+            require(canvas->EndDraw());
             return;
+        }
         const int n = static_cast<int>(s.items.size());
         const int hovered = item_at(s, f, f.hover);
         const auto scale = D2D1::Matrix3x2F::Scale(f.content_zoom,f.content_zoom,D2D1::Point2F(400,400)) *

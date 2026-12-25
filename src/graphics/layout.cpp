@@ -45,6 +45,21 @@ float radius(const Frame& f, int index) {
     const auto i = index & 127;
     return f.custom ? f.contour[i] : std::lerp(water::rest[i], water::open[i], water::spread(f.progress));
 }
+float anchor_size(const Frame& f){
+    const float h=radius(f,96)*f.zoom*f.side/800.f;
+    return std::min(h*.28f,std::clamp(h*.075f,4.f,9.f));
+}
+POINT anchor_point(const Frame& f){
+    const float h=radius(f,96)*f.zoom*f.side/800.f;
+    const float offset=std::max(0.f,h-anchor_size(f)*1.7f);
+    return {f.side/2,static_cast<LONG>(std::lround(f.side*.5f-offset))};
+}
+bool on_anchor(const Frame& f, POINT p){
+    if(f.progress>.08f || f.side<=0)return false;
+    const POINT c=anchor_point(f);
+    const float target=std::min(anchor_size(f)+7.f,radius(f,96)*f.zoom*f.side/1600.f);
+    return std::hypot(static_cast<float>(c.x-p.x),static_cast<float>(c.y-p.y))<=target;
+}
 bool inside(const Frame& f, POINT p) {
     if (f.side <= 0)
         return false;
