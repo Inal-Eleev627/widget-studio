@@ -488,10 +488,11 @@ struct Renderer::Impl {
         canvas->SetTransform(scale);
         const float captions = smooth(.72f, .98f, u);
         if (!n)
-            text(L"Перетащите файлы сюда", empty.Get(), 400, 400, 485, captions);
+            text(studio::ui::drop_here(), empty.Get(), 400, 400, 485, captions);
         const auto& grid = f.grid;
         for (int i = f.first(n), end = f.last(n); i < end; ++i) {
             const auto& item = s.items[i];
+            const auto& name = item.sample >= 0 && item.sample < 9 ? sample_name(item.sample) : item.name;
             auto v = pose(i, n, u, &f);
             if (v.opacity <= 0)
                 continue;
@@ -529,16 +530,16 @@ struct Renderer::Impl {
                 const float y = v.y + grid.icon * .5f + grid.font * .36f;
                 canvas->SetTransform(D2D1::Matrix3x2F::Scale(label_scale, label_scale) *
                                      D2D1::Matrix3x2F::Translation(v.x, y) * scale);
-                text(item.name, file_label.Get(), 0, 12, grid.width * .93f / label_scale, captions);
+                text(name, file_label.Get(), 0, 12, grid.width * .93f / label_scale, captions);
                 continue;
             }
             constexpr float labels[]{213, 405, 603, 214, 405, 602, 214, 405, 602};
             const float baseline = (n == 9 ? (i < 3 ? 315.5f : i < 6 ? 470.5f : 631.f) : v.y + 65.f);
             const float shift = n == 9 ? labels[i] - v.x : 0;
             if (item.sample < 0)
-                text(item.name, file_label.Get(), 0, 60, 164, captions);
+                text(name, file_label.Get(), 0, 60, 164, captions);
             else
-                text(item.name, label.Get(), shift, (baseline - v.y) / v.scale, 163, captions);
+                text(name, label.Get(), shift, (baseline - v.y) / v.scale, 163, captions);
         }
         canvas->SetTransform(scale);
         if (f.overflow(n) && captions > 0) {

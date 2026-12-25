@@ -85,7 +85,7 @@ struct Widget {
     studio::Frame frame, rest_frame;
     RECT work_area{};
     void position_window(bool force);
-    float monitor_scale=1;
+    float monitor_scale = 1;
     int closed_px = 1, open_px = 1;
     Clock::time_point last_tick = Clock::now();
     float ripple = 1.0F;
@@ -121,7 +121,7 @@ struct App {
     std::vector<std::unique_ptr<Widget>> widgets;
     UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     bool tray = false;
-    int desktop_size=48;
+    int desktop_size = 48;
     unsigned writes = 0;
     explicit App(HINSTANCE value, bool testing) : instance(value), test(testing) {}
     ~App() {
@@ -204,7 +204,7 @@ void Widget::place() {
     closed_px = monitor.pixels(space.size);
     open_px = monitor.pixels(space.expanded_size);
     frame.side = std::max(closed_px, open_px) + 2;
-    monitor_scale=monitor.dpi/96.f;
+    monitor_scale = monitor.dpi / 96.f;
     work_area = monitor.work;
     rest_frame = studio::Frame{frame.side};
     studio::set_diameters(rest_frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space);
@@ -235,7 +235,7 @@ void Widget::render() {
     frame.notify = window;
     frame.progress = static_cast<float>(motion.progress());
     studio::set_diameters(frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space);
-    studio::configure_icons(frame,space,static_cast<float>(open_px),monitor_scale,app.desktop_size);
+    studio::configure_icons(frame, space, static_cast<float>(open_px), monitor_scale, app.desktop_size);
     position_window(false);
     frame.ripple = ripple;
     if (composed) {
@@ -411,7 +411,7 @@ void Widget::activate() {
     }
     for (size_t i = 0; i < space.items.size(); ++i)
         if (frame.selected[i] && space.items[i].sample < 0 && !studio::open_item(space.items[i]))
-            MessageBoxW(window, space.items[i].path.c_str(), L"Не удалось открыть файл",
+            MessageBoxW(window, space.items[i].path.c_str(), studio::ui::open_error(),
                         MB_OK | MB_ICONWARNING);
 }
 void Widget::sync(bool force) {
@@ -420,7 +420,7 @@ void Widget::sync(bool force) {
     if (studio::refresh_folder(space) || force) {
         selection.reset(frame);
         frame.cut.reset();
-        frame.row=std::min(frame.row,frame.overflow(static_cast<int>(space.items.size())));
+        frame.row = std::min(frame.row, frame.overflow(static_cast<int>(space.items.size())));
         const auto items = space.items;
         app.persist(*this, [&](studio::Space& current) { current.items = items; });
         render();
@@ -505,8 +505,8 @@ void Widget::key(UINT key, bool ctrl, bool shift, bool alt) {
         const auto folder = studio::space_folder(space);
         std::error_code ec;
         for (int i = 1; i <= 1000; ++i) {
-            const auto name =
-                i == 1 ? std::wstring(L"Новая папка") : L"Новая папка (" + std::to_wstring(i) + L")";
+            const auto name = i == 1 ? std::wstring(studio::ui::new_folder())
+                                     : studio::ui::folder_prefix() + std::to_wstring(i) + L")";
             const auto path = folder / name;
             if (std::filesystem::create_directory(path, ec)) {
                 sync(true);
@@ -574,11 +574,12 @@ void Widget::begin_rename() {
     const auto value = hidden ? path.stem().wstring() : path.filename().wstring();
     const auto it = std::find_if(space.items.begin(), space.items.end(),
                                  [&](const auto& item) { return item.path == rename_path; });
-    const auto previous=frame.row;
-    frame.reveal(static_cast<int>(it-space.items.begin()),static_cast<int>(space.items.size()));
-    if(frame.row!=previous)render();
-    const auto slot =
-        studio::water::slot(frame,static_cast<int>(space.items.size()), static_cast<int>(it - space.items.begin()));
+    const auto previous = frame.row;
+    frame.reveal(static_cast<int>(it - space.items.begin()), static_cast<int>(space.items.size()));
+    if (frame.row != previous)
+        render();
+    const auto slot = studio::water::slot(frame, static_cast<int>(space.items.size()),
+                                          static_cast<int>(it - space.items.begin()));
     POINT pt{static_cast<LONG>(frame.position(slot.x)),
              static_cast<LONG>(frame.position(slot.y + 45 * slot.scale))};
     ClientToScreen(window, &pt);
@@ -653,14 +654,14 @@ void Widget::context(POINT point) {
         return;
     }
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, menu_folder, L"Открыть папку пространства");
-    AppendMenuW(menu, MF_STRING, menu_paste, L"Вставить\tCtrl+V");
-    AppendMenuW(menu, MF_STRING, menu_link, L"Вставить ярлык\tCtrl+Shift+V");
-    AppendMenuW(menu, MF_STRING, menu_new, L"Создать папку\tCtrl+Shift+N");
-    AppendMenuW(menu, MF_STRING, menu_refresh, L"Обновить\tF5");
+    AppendMenuW(menu, MF_STRING, menu_folder, studio::ui::open_folder());
+    AppendMenuW(menu, MF_STRING, menu_paste, studio::ui::paste());
+    AppendMenuW(menu, MF_STRING, menu_link, studio::ui::paste_link());
+    AppendMenuW(menu, MF_STRING, menu_new, studio::ui::create_folder());
+    AppendMenuW(menu, MF_STRING, menu_refresh, studio::ui::refresh());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, menu_studio, L"Открыть студию");
-    AppendMenuW(menu, MF_STRING, menu_exit, L"Закрыть виджеты");
+    AppendMenuW(menu, MF_STRING, menu_studio, studio::ui::open_studio());
+    AppendMenuW(menu, MF_STRING, menu_exit, studio::ui::quit());
     const auto command =
         TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, window, nullptr);
     DestroyMenu(menu);
@@ -729,12 +730,12 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         ScreenToClient(window, &point);
         return studio::inside(frame, point) ? HTCLIENT : HTTRANSPARENT;
     }
-    case WM_MOUSEWHEEL:{
-        POINT p{GET_X_LPARAM(lparam),GET_Y_LPARAM(lparam)};
-        ScreenToClient(window,&p);
-        if(!edit && !busy && !pressed && studio::inside(frame,p) &&
-           frame.wheel(GET_WHEEL_DELTA_WPARAM(wparam),static_cast<int>(space.items.size()))){
-            frame.hover=p;
+    case WM_MOUSEWHEEL: {
+        POINT p{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        ScreenToClient(window, &p);
+        if (!edit && !busy && !pressed && studio::inside(frame, p) &&
+            frame.wheel(GET_WHEEL_DELTA_WPARAM(wparam), static_cast<int>(space.items.size()))) {
+            frame.hover = p;
             render();
         }
         return 0;
@@ -912,7 +913,8 @@ bool App::initialize() {
     return true;
 }
 void App::reload() {
-    if(!test) desktop_size=studio::desktop_icon_size();
+    if (!test)
+        desktop_size = studio::desktop_icon_size();
     // OLE, Shell menus and file operations dispatch nested window messages.
     if (std::any_of(widgets.begin(), widgets.end(),
                     [](const auto& w) { return w->busy || w->target.active() || w->edit; })) {
@@ -950,13 +952,13 @@ void App::add_tray() {
     icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     icon.uCallbackMessage = tray_message;
     icon.hIcon = studio::app_icon(instance, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-    wcscpy_s(icon.szTip, L"Widget Studio — пространства рабочего стола");
+    wcscpy_s(icon.szTip, studio::ui::tray_tip());
     tray = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
 }
 void App::menu(POINT point) {
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, menu_studio, L"Открыть студию");
-    AppendMenuW(menu, MF_STRING, menu_exit, L"Закрыть виджеты");
+    AppendMenuW(menu, MF_STRING, menu_studio, studio::ui::open_studio());
+    AppendMenuW(menu, MF_STRING, menu_exit, studio::ui::quit());
     SetForegroundWindow(control);
     const UINT command = static_cast<UINT>(
         TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, control, nullptr));
@@ -985,6 +987,21 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
     }
     if (app) {
+        if (message == studio::ui::language_message) {
+            studio::ui::use_language(wparam != 0);
+            if (app->tray) {
+                NOTIFYICONDATAW icon{sizeof(icon)};
+                icon.hWnd = window;
+                icon.uID = 1;
+                icon.uFlags = NIF_TIP;
+                wcscpy_s(icon.szTip, studio::ui::tray_tip());
+                Shell_NotifyIconW(NIM_MODIFY, &icon);
+            }
+            for (const auto& widget : app->widgets)
+                if (widget->frame.progress > 0)
+                    widget->render();
+            return 0;
+        }
         if (message == studio::reload_message || (message == WM_TIMER && wparam == 4)) {
             app->reload();
             return 0;
@@ -1067,6 +1084,13 @@ int test_runtime(HINSTANCE instance) {
     for (HWND window : {app.control, widget.window, other.window})
         if (!GetClassLongPtrW(window, GCLP_HICON) || !GetClassLongPtrW(window, GCLP_HICONSM))
             return 46;
+    const auto saved_space = widget.space;
+    SendMessageW(app.control, studio::ui::language_message, 1, 0);
+    if (!studio::ui::english || widget.space != saved_space || app.writes || app.tray)
+        return 63;
+    SendMessageW(app.control, studio::ui::language_message, 0, 0);
+    if (studio::ui::english || widget.space != saved_space || app.writes)
+        return 64;
     const unsigned idle_frames = widget.frames, other_frames = other.frames;
     if (!idle_frames || !other_frames || IsWindowVisible(widget.window))
         return 11;
@@ -1122,16 +1146,19 @@ int test_runtime(HINSTANCE instance) {
     SendMessageW(widget.window, WM_KEYDOWN, VK_ESCAPE, 0);
     if (widget.frame.selected.any())
         return 54;
-    widget.space.items.resize(85,widget.space.items.front());
+    widget.space.items.resize(85, widget.space.items.front());
     widget.render();
-    POINT mouse{widget.frame.side/2,widget.frame.side/2};
-    ClientToScreen(widget.window,&mouse);
-    SendMessageW(widget.window,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),MAKELPARAM(mouse.x,mouse.y));
-    if(widget.frame.row!=1 || widget.timer)return 60;
-    widget.key(VK_END,false,false,false);
-    if(widget.frame.row!=widget.frame.overflow(85) || !widget.frame.selected[84]) return 61;
-    widget.key(VK_HOME,false,false,false);
-    if(widget.frame.row!=0 || !widget.frame.selected[0])return 62;
+    POINT mouse{widget.frame.side / 2, widget.frame.side / 2};
+    ClientToScreen(widget.window, &mouse);
+    SendMessageW(widget.window, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(mouse.x, mouse.y));
+    if (widget.frame.row != 1 || widget.timer)
+        return 60;
+    widget.key(VK_END, false, false, false);
+    if (widget.frame.row != widget.frame.overflow(85) || !widget.frame.selected[84])
+        return 61;
+    widget.key(VK_HOME, false, false, false);
+    if (widget.frame.row != 0 || !widget.frame.selected[0])
+        return 62;
     widget.space.items.resize(1);
     widget.selection.reset(widget.frame);
     studio::Selection selection;
@@ -1311,6 +1338,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int) {
     }
     int result = 0;
     {
+        studio::ui::use_language(studio::ui::load_language(studio::ui::language_path()));
         App app(instance, false);
         if (!app.initialize())
             result = 22;

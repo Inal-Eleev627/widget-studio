@@ -1,3 +1,4 @@
+#include "language.hpp"
 #include "shell_ops.hpp"
 #include <shlobj.h>
 #include <shellapi.h>
@@ -339,17 +340,14 @@ bool remove(HWND owner, const Paths& paths, bool permanent) {
     }
     if (!permanent && owner) {
         const auto label =
-            paths.size() == 1 ? paths.front() : L"Выбрано объектов — " + std::to_wstring(paths.size());
-        const auto question =
-            L"Удалить с диска?\n\n" + label +
-            L"\n\nДля ссылок на внешние файлы будет удалён сам файл. Для ярлыков — только ярлык.";
-        if (MessageBoxW(owner, question.c_str(), L"Удаление файлов",
+            paths.size() == 1 ? paths.front() : studio::ui::selected() + std::to_wstring(paths.size());
+        const auto question = studio::ui::confirm_delete() + label + studio::ui::delete_warning();
+        if (MessageBoxW(owner, question.c_str(), studio::ui::delete_files(),
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
             return false;
     }
-    if (permanent &&
-        MessageBoxW(owner, L"Удалить выбранные объекты без возможности восстановления?",
-                    L"Удаление без восстановления", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+    if (permanent && MessageBoxW(owner, studio::ui::permanent_question(), studio::ui::permanent_title(),
+                                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
         return false;
     auto files = operation(owner, !permanent, permanent);
     if (!files)

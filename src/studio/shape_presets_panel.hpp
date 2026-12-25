@@ -1,4 +1,5 @@
 #pragma once
+#include "core/language.hpp"
 #include "core/shape_presets.hpp"
 #include <windows.h>
 #include <objidl.h>
@@ -6,14 +7,14 @@
 
 namespace studio {
 inline Gdiplus::RectF shape_preset_bounds(size_t index) {
-    return {1270.f + static_cast<float>(index % 3) * 129.f,
-            307.f + static_cast<float>(index / 3) * 70.f, 119.f, 62.f};
+    return {1270.f + static_cast<float>(index % 3) * 129.f, 307.f + static_cast<float>(index / 3) * 70.f,
+            119.f, 62.f};
 }
 
 inline void paint_shape_presets(Gdiplus::Graphics& graphics, const Shape& saved) {
     using namespace Gdiplus;
-    constexpr const wchar_t* labels[]{L"Круг", L"Квадрат", L"Треугольник", L"Ромб", L"Пятиугольник",
-                                     L"Шестиугольник"};
+    const wchar_t* labels[]{studio::ui::circle(),  studio::ui::square(),   studio::ui::triangle(),
+                            studio::ui::diamond(), studio::ui::pentagon(), studio::ui::hexagon()};
     const auto selected = selected_shape_preset(saved);
     const auto state = graphics.Save();
     graphics.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -24,7 +25,8 @@ inline void paint_shape_presets(Gdiplus::Graphics& graphics, const Shape& saved)
         constexpr float diameter = 16.f;
         card.AddArc(bounds.X, bounds.Y, diameter, diameter, 180.f, 90.f);
         card.AddArc(bounds.GetRight() - diameter, bounds.Y, diameter, diameter, 270.f, 90.f);
-        card.AddArc(bounds.GetRight() - diameter, bounds.GetBottom() - diameter, diameter, diameter, 0.f, 90.f);
+        card.AddArc(bounds.GetRight() - diameter, bounds.GetBottom() - diameter, diameter, diameter, 0.f,
+                    90.f);
         card.AddArc(bounds.X, bounds.GetBottom() - diameter, diameter, diameter, 90.f, 90.f);
         card.CloseFigure();
         SolidBrush background(active ? Color(255, 43, 74, 96) : Color(255, 44, 51, 63));
@@ -51,8 +53,8 @@ inline void paint_shape_presets(Gdiplus::Graphics& graphics, const Shape& saved)
         format.SetLineAlignment(StringAlignmentCenter);
         format.SetFormatFlags(StringFormatFlagsNoWrap);
         SolidBrush text(Color(255, 244, 245, 248));
-        graphics.DrawString(labels[i], -1, &font,
-                            RectF(bounds.X + 2, bounds.Y + 37, bounds.Width - 4, 21), &format, &text);
+        graphics.DrawString(labels[i], -1, &font, RectF(bounds.X + 2, bounds.Y + 37, bounds.Width - 4, 21),
+                            &format, &text);
     }
     graphics.Restore(state);
 }

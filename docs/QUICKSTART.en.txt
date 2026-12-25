@@ -1,0 +1,45 @@
+Widget Studio 0.4  /  Windows x64
+
+Getting started
+
+1. Close any previous editor and use Exit widgets in its system tray menu.
+2. Extract the entire archive and run WidgetStudio.exe. Choose EN next to Help
+   at the bottom left. Language changes take effect immediately and persist
+   without applying draft widgets. F1 opens Help.
+3. Add a space or right-click one to rename (F2), duplicate (Ctrl+D) or remove
+   (Delete). Duplicates reference the original files. Removing a widget keeps
+   its folder and files on disk.
+4. Choose the water tint and set the collapsed and expanded diameters under
+   Style. Click a number to type a value. Enter or Tab confirms, Esc cancels.
+   Values outside the supported range are clamped to the nearest limit.
+5. Icons match the desktop by default. Choose Small, Medium, Large or Adaptive
+   for another size. One cell can shrink to fit a very small outline.
+6. In Shape, choose a state and one of six presets, or draw an outline.
+   Freehand strokes close automatically. Deep indentations may be smoothed.
+7. In Title, choose a state and turn on Show title. Use the sliders or drag
+   in the preview to position the title. Collapsed titles start hidden.
+8. Select Simulate and hover over the preview. Use the wheel to scroll rows.
+   The bright bead on the right shows your position.
+9. New and Pending changes remain in the editor until Apply (Ctrl+S).
+   When the status reads Applied, you can close the editor.
+
+On your desktop
+
+Drag the small bubble at the top of a collapsed drop to reposition it.
+Hover to expand and move away to collapse. Drag files into the expanded drop.
+Explorer normally moves files on the same drive and copies between drives.
+Ctrl copies, Shift moves and Ctrl+Shift creates a shortcut.
+File actions take effect immediately. Operations on external references affect
+the original files. Shortcut files (.lnk and .url) are separate items.
+The first real item replaces the sample files.
+
+Click once to select. Double-click or press Enter to open. Ctrl toggles an
+item, Shift extends the selection. Drag over blank water for a selection box.
+Use the wheel, arrow keys, Home and End to navigate. Ctrl+A selects all.
+Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste. Ctrl+Shift+V pastes a shortcut.
+F2 renames, Delete removes and Alt+Enter opens properties. Right-click a file
+for the Windows menu or the water for the space menu. Ctrl+Shift+N creates
+a folder. F5 refreshes the contents.
+
+Up to 16 spaces, 1024 items per space. Open space folder shows all files.
+Data is stored in %LOCALAPPDATA%\WidgetStudio. Automatic startup is off.

@@ -5,4 +5,4 @@
 - [x] 1.4 Application and tray icons
 - [x] 1.5 Shape presets
 - [x] 1.6 Help entry
-- [ ] 1.7 Live English and Russian interfaces
+- [x] 1.7 Live English and Russian interfaces

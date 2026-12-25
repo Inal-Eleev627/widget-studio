@@ -40,6 +40,8 @@ enum Action {
     Remove,
     Apply,
     Help,
+    Russian,
+    English,
     Closed,
     Expanded,
     Simulate,
@@ -63,7 +65,17 @@ enum Action {
     Eye = 300
 };
 enum class Phase { Applied, Modified, Draft };
-enum class NumericField { None, ClosedDiameter, OpenDiameter, Opacity, Blur, Duration, TitleSize, TitleX, TitleY };
+enum class NumericField {
+    None,
+    ClosedDiameter,
+    OpenDiameter,
+    Opacity,
+    Blur,
+    Duration,
+    TitleSize,
+    TitleX,
+    TitleY
+};
 struct Model {
     Phase phase(size_t index) const {
         if (originals.at(index).id.empty())
@@ -98,7 +110,8 @@ struct Model {
         const auto stem = copy.name;
         size_t number = 1;
         do {
-            const auto suffix = number == 1 ? L" — копия" : L" — копия " + std::to_wstring(number);
+            const auto suffix = number == 1 ? studio::ui::copy_suffix()
+                                            : studio::ui::numbered_copy() + std::to_wstring(number);
             copy.name = stem.substr(0, 48 - suffix.size()) + suffix;
             ++number;
         } while (name_exists(copy.name));
@@ -113,7 +126,7 @@ struct Model {
         studio::Space s;
         size_t suffix = spaces.size() + 1;
         do {
-            s.name = L"Пространство " + std::to_wstring(suffix++);
+            s.name = studio::ui::space_prefix() + std::to_wstring(suffix++);
         } while (name_exists(s.name));
         s.id = studio::new_space_id();
         append(std::move(s));
@@ -161,7 +174,7 @@ struct Editor {
     Model model;
     studio::Renderer renderer;
     std::unique_ptr<Bitmap> landscape;
-    std::unique_ptr<Bitmap> brand{Bitmap::FromHICON(studio::app_icon(GetModuleHandleW(nullptr),48,48))};
+    std::unique_ptr<Bitmap> brand{Bitmap::FromHICON(studio::app_icon(GetModuleHandleW(nullptr), 48, 48))};
     HWND window = nullptr, edit = nullptr;
     HWND numeric_edit = nullptr;
     HFONT numeric_font = nullptr;
@@ -201,15 +214,24 @@ struct Editor {
     }
     static RectF numeric_rect(NumericField field) {
         switch (field) {
-        case NumericField::ClosedDiameter: return {1510, 328, 136, 31};
-        case NumericField::OpenDiameter: return {1510, 421, 136, 31};
-        case NumericField::Opacity: return {1510, 513, 136, 31};
-        case NumericField::Blur: return {1510, 597, 136, 31};
-        case NumericField::Duration: return {1510, 270, 136, 31};
-        case NumericField::TitleSize: return {1545, 503, 102, 27};
-        case NumericField::TitleX: return {1545, 577, 102, 27};
-        case NumericField::TitleY: return {1545, 651, 102, 27};
-        default: return {};
+        case NumericField::ClosedDiameter:
+            return {1510, 328, 136, 31};
+        case NumericField::OpenDiameter:
+            return {1510, 421, 136, 31};
+        case NumericField::Opacity:
+            return {1510, 513, 136, 31};
+        case NumericField::Blur:
+            return {1510, 597, 136, 31};
+        case NumericField::Duration:
+            return {1510, 270, 136, 31};
+        case NumericField::TitleSize:
+            return {1545, 503, 102, 27};
+        case NumericField::TitleX:
+            return {1545, 577, 102, 27};
+        case NumericField::TitleY:
+            return {1545, 651, 102, 27};
+        default:
+            return {};
         }
     }
     NumericField numeric_at(float x, float y) const {
@@ -218,8 +240,9 @@ struct Editor {
         for (const auto field : {NumericField::ClosedDiameter, NumericField::OpenDiameter,
                                  NumericField::Opacity, NumericField::Blur, NumericField::Duration,
                                  NumericField::TitleSize, NumericField::TitleX, NumericField::TitleY}) {
-            const int tab = field <= NumericField::Blur ? 0 :
-                            field == NumericField::Duration ? TabMotion - TabView : TabTitle - TabView;
+            const int tab = field <= NumericField::Blur       ? 0
+                            : field == NumericField::Duration ? TabMotion - TabView
+                                                              : TabTitle - TabView;
             if (model.tab == tab && numeric_rect(field).Contains(x, y))
                 return field;
         }
@@ -228,15 +251,24 @@ struct Editor {
     int* numeric_target(NumericField field) {
         auto& space = model.current();
         switch (field) {
-        case NumericField::ClosedDiameter: return &space.size;
-        case NumericField::OpenDiameter: return &space.expanded_size;
-        case NumericField::Opacity: return &space.transparency;
-        case NumericField::Blur: return &space.blur;
-        case NumericField::Duration: return &space.duration;
-        case NumericField::TitleSize: return &caption().size;
-        case NumericField::TitleX: return &caption().x;
-        case NumericField::TitleY: return &caption().y;
-        default: return nullptr;
+        case NumericField::ClosedDiameter:
+            return &space.size;
+        case NumericField::OpenDiameter:
+            return &space.expanded_size;
+        case NumericField::Opacity:
+            return &space.transparency;
+        case NumericField::Blur:
+            return &space.blur;
+        case NumericField::Duration:
+            return &space.duration;
+        case NumericField::TitleSize:
+            return &caption().size;
+        case NumericField::TitleX:
+            return &caption().x;
+        case NumericField::TitleY:
+            return &caption().y;
+        default:
+            return nullptr;
         }
     }
     static LRESULT CALLBACK numeric_procedure(HWND control, UINT message, WPARAM wp, LPARAM lp) {
@@ -265,19 +297,20 @@ struct Editor {
         finish_rename();
         const auto rect = numeric_rect(field);
         const bool diameter = field == NumericField::ClosedDiameter || field == NumericField::OpenDiameter;
-        const int value = diameter ? studio::Diameters::for_space(model.current()).pixels(*numeric_target(field)) :
-                                     *numeric_target(field);
-        numeric_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", std::to_wstring(value).c_str(),
-                                      WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_RIGHT,
-                                      static_cast<int>(rect.X * sx), static_cast<int>(rect.Y * sy),
-                                      std::max(1, static_cast<int>(rect.Width * sx)),
-                                      std::max(1, static_cast<int>(rect.Height * sy)), window,
-                                      reinterpret_cast<HMENU>(102), GetModuleHandleW(nullptr), nullptr);
+        const int value = diameter
+                              ? studio::Diameters::for_space(model.current()).pixels(*numeric_target(field))
+                              : *numeric_target(field);
+        numeric_edit =
+            CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", std::to_wstring(value).c_str(),
+                            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_RIGHT, static_cast<int>(rect.X * sx),
+                            static_cast<int>(rect.Y * sy), std::max(1, static_cast<int>(rect.Width * sx)),
+                            std::max(1, static_cast<int>(rect.Height * sy)), window,
+                            reinterpret_cast<HMENU>(102), GetModuleHandleW(nullptr), nullptr);
         if (!numeric_edit)
             return false;
         numeric_field = field;
-        numeric_font = CreateFontW(-std::max(1, static_cast<int>(std::lround(20 * sy))), 0, 0, 0,
-                                   FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+        numeric_font = CreateFontW(-std::max(1, static_cast<int>(std::lround(20 * sy))), 0, 0, 0, FW_NORMAL,
+                                   FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                                    CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         if (numeric_font)
             SendMessageW(numeric_edit, WM_SETFONT, reinterpret_cast<WPARAM>(numeric_font), TRUE);
@@ -301,25 +334,32 @@ struct Editor {
             wchar_t text[257]{};
             GetWindowTextW(control, text, 257);
             int minimum = 0, maximum = 100;
-            const bool diameter = field == NumericField::ClosedDiameter || field == NumericField::OpenDiameter;
+            const bool diameter =
+                field == NumericField::ClosedDiameter || field == NumericField::OpenDiameter;
             const auto monitor = studio::Diameters::for_space(model.current());
-            if (diameter) { minimum = 1; maximum = monitor.limit(); }
-            else if (field == NumericField::Blur) maximum = 36;
-            else if (field == NumericField::Duration) { minimum = 300; maximum = 1600; }
-            else if (field == NumericField::TitleSize) {
+            if (diameter) {
+                minimum = 1;
+                maximum = monitor.limit();
+            } else if (field == NumericField::Blur)
+                maximum = 36;
+            else if (field == NumericField::Duration) {
+                minimum = 300;
+                maximum = 1600;
+            } else if (field == NumericField::TitleSize) {
                 minimum = studio::TitleStyle::min_size;
                 maximum = studio::TitleStyle::max_size;
             }
             if (const auto parsed = studio::parse_numeric_value(text, minimum, maximum)) {
                 int* target = numeric_target(field);
-                const int value = diameter ? monitor.dips(static_cast<float>(*parsed) / monitor.limit()) : *parsed;
+                const int value =
+                    diameter ? monitor.dips(static_cast<float>(*parsed) / monitor.limit()) : *parsed;
                 if (*target != value) {
                     *target = value;
                     model.dirty = true;
                 }
                 status.clear();
             } else
-                status = L"Введите целое число";
+                status = studio::ui::integer_only();
         }
         DestroyWindow(control);
         if (numeric_font) {
@@ -432,9 +472,14 @@ struct Editor {
     studio::ShapePad pad;
     bool edit_open = true;
     studio::Shape& outline() { return edit_open ? model.current().open_shape : model.current().closed_shape; }
-    int preview_row=0,preview_delta=0;
-    int desktop_size=48;
-    static constexpr const wchar_t* icon_names[]={L"Как на рабочем столе",L"Мелкие",L"Средние",L"Крупные",L"Адаптивные"};
+    int preview_row = 0, preview_delta = 0;
+    int desktop_size = 48;
+    static const wchar_t* icon_name(int i) {
+        const wchar_t* names[] = {studio::ui::desktop_icons(), studio::ui::small_icons(),
+                                  studio::ui::medium_icons(), studio::ui::large_icons(),
+                                  studio::ui::adaptive_icons()};
+        return names[i];
+    }
     bool simulating = false;
     POINT preview_hover{-1, -1};
     studio::Frame preview_frame() const {
@@ -449,9 +494,9 @@ struct Editor {
         f.side = std::max(1, static_cast<int>(fit));
         f.progress = static_cast<float>(preview.progress());
         studio::set_diameters(f, c * factor, o * factor, &s);
-        studio::configure_icons(f,s,o*factor,monitor.dpi*factor/96.f,desktop_size);
-        f.row=std::clamp(preview_row,0,f.overflow(static_cast<int>(s.items.size())));
-        f.wheel_delta=preview_delta;
+        studio::configure_icons(f, s, o * factor, monitor.dpi * factor / 96.f, desktop_size);
+        f.row = std::clamp(preview_row, 0, f.overflow(static_cast<int>(s.items.size())));
+        f.wheel_delta = preview_delta;
         if (model.expanded && preview.needs_frame()) {
             f.hover = simulating ? preview_hover : POINT{f.side / 2, f.side / 2};
             f.ripple = std::min(1.f, f.progress * 1.35f);
@@ -467,14 +512,18 @@ struct Editor {
             SetTimer(window, 1, 16, nullptr);
         invalidate();
     }
-    void wheel_preview(POINT client,int delta){
-        if(model.spaces.empty() || client.y>=849*sy)return;
-        auto f=preview_frame();
-        const POINT local{client.x-static_cast<int>(782*sx-f.side*.5f),client.y-static_cast<int>(487*sy-f.side*.5f)};
-        if(!studio::inside(f,local))return;
-        if(f.wheel(delta,static_cast<int>(model.current().items.size())))invalidate();
-        preview_row=f.row;
-        preview_delta=f.wheel_delta;
+    void wheel_preview(POINT client, int delta) {
+        if (model.spaces.empty() || client.y >= 849 * sy)
+            return;
+        auto f = preview_frame();
+        const POINT local{client.x - static_cast<int>(782 * sx - f.side * .5f),
+                          client.y - static_cast<int>(487 * sy - f.side * .5f)};
+        if (!studio::inside(f, local))
+            return;
+        if (f.wheel(delta, static_cast<int>(model.current().items.size())))
+            invalidate();
+        preview_row = f.row;
+        preview_delta = f.wheel_delta;
     }
     void hover_preview(POINT client) {
         if (!simulating || model.spaces.empty() || sizing)
@@ -534,11 +583,11 @@ struct Editor {
                                       [](const auto& item) { return item.path.empty(); });
         if (demo) {
             shape(g, {355, 65, 283, 31}, color(0x182233, 170), 8);
-            text(g, L"Предпросмотр · демо-файлы", {369, 65, 260, 31}, 15, ink);
+            text(g, studio::ui::demo(), {369, 65, 260, 31}, 15, ink);
         }
         shape(g, {505, 849, 555, 57}, color(0x243249, 240), 28, color(0x6e7c96));
         const int chosen = simulating ? Simulate : model.expanded ? Expanded : Closed;
-        constexpr const wchar_t* labels[] = {L"В покое", L"Раскрыто", L"Симуляция"};
+        const wchar_t* labels[] = {studio::ui::rest(), studio::ui::expanded(), studio::ui::simulate()};
         for (int i = 0; i < 3; ++i) {
             RectF box{511.f + i * 181, 855, 181, 44};
             if (chosen == Closed + i)
@@ -576,7 +625,8 @@ struct Editor {
         g.FillRectangle(&left, 0, 48, 330, 893);
         SolidBrush title(color(0x252b35));
         g.FillRectangle(&title, 0, 0, base_width, 48);
-        if(brand) g.DrawImage(brand.get(),RectF{25,9,30,30});
+        if (brand)
+            g.DrawImage(brand.get(), RectF{25, 9, 30, 30});
         text(g, L"Widget Studio", {65, 0, 320, 47}, 20);
         text(g, L"—", {1478, 0, 64, 47}, 23, ink, false, StringAlignmentCenter);
         hit({1478, 0, 64, 47}, -1);
@@ -584,8 +634,8 @@ struct Editor {
         hit({1542, 0, 64, 47}, -2);
         text(g, L"×", {1606, 0, 66, 47}, 30, ink, false, StringAlignmentCenter);
         hit({1606, 0, 66, 47}, -3);
-        text(g, L"Мои виджеты", {29, 68, 295, 49}, 32, ink, true);
-        text(g, L"ПРОСТРАНСТВА", {30, 120, 285, 30}, 13, muted, true);
+        text(g, studio::ui::my_widgets(), {29, 68, 295, 49}, 32, ink, true);
+        text(g, studio::ui::spaces(), {30, 120, 285, 30}, 13, muted, true);
         for (size_t i = static_cast<size_t>(space_offset);
              i < model.spaces.size() && i < static_cast<size_t>(space_offset + 8); ++i) {
             const float y = 155 + static_cast<float>(static_cast<int>(i) - space_offset) * 76;
@@ -602,31 +652,42 @@ struct Editor {
             SolidBrush badge(dot);
             g.FillEllipse(&badge, 102.f, y + 47, 8.f, 8.f);
             text(g,
-                 phase == Phase::Draft      ? L"Новое"
-                 : phase == Phase::Modified ? L"Есть изменения"
-                                            : L"Применено",
+                 phase == Phase::Draft      ? studio::ui::draft()
+                 : phase == Phase::Modified ? studio::ui::changed()
+                                            : studio::ui::applied(),
                  {115, y + 38, 152, 25}, 15, dot);
             hit({22, y, 245, 70}, Row + static_cast<int>(i));
             eye(g, 276, y + 28, model.spaces[i].visible);
             hit({269, y + 12, 42, 46}, Eye + static_cast<int>(i));
         }
         const float add_y = 166 + static_cast<float>(std::min<size_t>(model.spaces.size(), 8)) * 76;
-        button(g, {28, add_y, 274, 56}, L"＋  Добавить виджет", Add);
-        Pen help_ring(muted,1.8f);
-        g.DrawEllipse(&help_ring,36.f,876.f,23.f,23.f);
-        text(g,L"?",{36,873,23,27},17,ink,true,StringAlignmentCenter);
-        text(g,L"Помощь",{69,860,111,55},21);
-        hit({25,860,150,55},Help);
+        button(g, {28, add_y, 274, 56}, studio::ui::add(), Add);
+        Pen help_ring(muted, 1.8f);
+        g.DrawEllipse(&help_ring, 36.f, 876.f, 23.f, 23.f);
+        text(g, L"?", {36, 873, 23, 27}, 17, ink, true, StringAlignmentCenter);
+        text(g, studio::ui::help(), {69, 860, 111, 55}, 21);
+        hit({25, 860, 150, 55}, Help);
+        shape(g, {185, 866, 120, 43}, color(0x2d3542), 21, color(0x485261));
+        for (int i = 0; i < 2; ++i) {
+            RectF box{189.f + 56 * i, 870, 56, 35};
+            const bool active = studio::ui::english == (i == 1);
+            if (active)
+                shape(g, box, blue, 17);
+            text(g, i ? L"EN" : L"RU", box, 16, active ? color(0x10243a) : muted, true,
+                 StringAlignmentCenter);
+            hit(box, i ? English : Russian);
+        }
         if (model.spaces.empty()) {
-            text(g, L"Пространств пока нет", {355, 370, 850, 64}, 32, ink, true, StringAlignmentCenter);
-            button(g, {640, 465, 280, 56}, L"Создать каплю", Add, true);
+            text(g, studio::ui::no_spaces(), {355, 370, 850, 64}, 32, ink, true, StringAlignmentCenter);
+            button(g, {640, 465, 280, 56}, studio::ui::create_drop(), Add, true);
             text(g, status, {1250, 785, 408, 45}, 16, muted);
-            button(g, {1270, 845, 377, 56}, L"Применить", Apply, true);
+            button(g, {1270, 845, 377, 56}, studio::ui::apply(), Apply, true);
             return;
         }
         draw_preview(g);
-        text(g, L"Капля", {1268, 67, 360, 51}, 32, ink, true);
-        const wchar_t* tabs[]{L"Вид", L"Движение", L"Форма", L"Название"};
+        text(g, studio::ui::drop(), {1268, 67, 360, 51}, 32, ink, true);
+        const wchar_t* tabs[]{studio::ui::view(), studio::ui::motion(), studio::ui::shape(),
+                              studio::ui::title()};
         for (int i = 0; i <= TabTitle - TabView; ++i) {
             RectF r(1266 + static_cast<float>(i) * 96, 126, 96, 47);
             text(g, tabs[i], r, 17, ink, false, StringAlignmentCenter);
@@ -639,7 +700,7 @@ struct Editor {
                    1352.f + static_cast<float>(model.tab) * 96, 170.f);
         auto& s = model.current();
         if (model.tab == 0) {
-            text(g, L"Оттенок воды", {1270, 194, 350, 34}, 21);
+            text(g, studio::ui::tint(), {1270, 194, 350, 34}, 21);
             const auto rgb = tint_color(s.tint, s.custom_rgb);
             wchar_t hex[12]{};
             swprintf_s(hex, L"#%06X", rgb);
@@ -648,56 +709,56 @@ struct Editor {
             text(g, hex, {1336, 241, 129, 48}, 19);
             text(g, L"…", {1462, 235, 38, 53}, 24, blue);
             hit({1270, 239, 239, 53}, Palette);
-            button(g, {1520, 239, 127, 53}, L"Сбросить", ResetTint);
+            button(g, {1520, 239, 127, 53}, studio::ui::reset(), ResetTint);
             const auto monitor = studio::Diameters::for_space(s);
             auto size_slider = [&](int value, int action_id, float y, const wchar_t* name) {
                 const int px = monitor.pixels(value);
                 slider(g, y, name, std::to_wstring(px) + L" px", action_id,
                        static_cast<float>(px) / monitor.limit());
             };
-            size_slider(s.size, Size, 328, L"В покое");
-            size_slider(s.expanded_size, OpenSize, 421, L"В раскрытом виде");
-            slider(g, 513, L"Прозрачность", std::to_wstring(s.transparency) + L"%", Opacity,
+            size_slider(s.size, Size, 328, studio::ui::rest());
+            size_slider(s.expanded_size, OpenSize, 421, studio::ui::open_size());
+            slider(g, 513, studio::ui::transparency(), std::to_wstring(s.transparency) + L"%", Opacity,
                    static_cast<float>(s.transparency) / 100);
-            slider(g, 597, L"Размытие", std::to_wstring(s.blur) + L" px", Blur,
+            slider(g, 597, studio::ui::blur(), std::to_wstring(s.blur) + L" px", Blur,
                    static_cast<float>(s.blur) / 36);
-            text(g, L"Рябь при наведении", {1270, 691, 304, 47}, 21);
+            text(g, studio::ui::ripple(), {1270, 691, 304, 47}, 21);
             shape(g, {1587, 699, 60, 32}, s.ripple ? blue : color(0x515866), 16);
             SolidBrush b(ink);
             g.FillEllipse(&b, s.ripple ? 1622.f : 1592.f, 705.f, 20.f, 20.f);
             hit({1580, 690, 74, 50}, Ripple);
-            text(g,L"Значки",{1270,753,90,52},19,ink);
-            const RectF box{1360,753,287,52};
-            shape(g,box,color(0x343b47),10,color(0x4a5362));
-            text(g,icon_names[static_cast<int>(s.icon_mode)],{1374,753,230,52},18,ink);
-            text(g,L"⌄",{1606,749,32,52},22,blue,false,StringAlignmentCenter);
-            hit(box,IconMenu);
+            text(g, studio::ui::icons(), {1270, 753, 90, 52}, 19, ink);
+            const RectF box{1360, 753, 287, 52};
+            shape(g, box, color(0x343b47), 10, color(0x4a5362));
+            text(g, icon_name(static_cast<int>(s.icon_mode)), {1374, 753, 230, 52}, 18, ink);
+            text(g, L"⌄", {1606, 749, 32, 52}, 22, blue, false, StringAlignmentCenter);
+            hit(box, IconMenu);
         } else if (model.tab == TabMotion - TabView) {
-            text(g, L"Движение воды", {1270, 199, 377, 35}, 23, ink, true);
-            slider(g, 270, L"Длительность", std::to_wstring(s.duration) + L" мс", Duration,
+            text(g, studio::ui::water_motion(), {1270, 199, 377, 35}, 23, ink, true);
+            slider(g, 270, studio::ui::duration(), std::to_wstring(s.duration) + studio::ui::ms(), Duration,
                    static_cast<float>(s.duration - 300) / 1300);
-            text(g, L"Наведение раскрывает пространство.", {1270, 377, 377, 35}, 18, muted);
-            text(g, L"Уход курсора собирает каплю.", {1270, 414, 377, 35}, 18, muted);
-            text(g, L"В покое анимация не расходует CPU.", {1270, 451, 377, 35}, 17, muted);
-            text(g, L"Потяните за пузырёк сверху, чтобы", {1270, 509, 377, 33}, 18, ink);
-            text(g, L"переместить свёрнутую каплю.", {1270, 543, 377, 33}, 18, ink);
+            text(g, studio::ui::hover_open(), {1270, 377, 377, 35}, 18, muted);
+            text(g, studio::ui::hover_close(), {1270, 414, 377, 35}, 18, muted);
+            text(g, studio::ui::idle(), {1270, 451, 377, 35}, 17, muted);
+            text(g, studio::ui::drag_top(), {1270, 509, 377, 33}, 18, ink);
+            text(g, studio::ui::drag_bottom(), {1270, 543, 377, 33}, 18, ink);
         } else {
-            button(g, {1270, 196, 182, 50}, L"В покое", Closed, !edit_open);
-            button(g, {1465, 196, 182, 50}, L"Раскрыто", Expanded, edit_open);
+            button(g, {1270, 196, 182, 50}, studio::ui::rest(), Closed, !edit_open);
+            button(g, {1465, 196, 182, 50}, studio::ui::expanded(), Expanded, edit_open);
             if (model.tab == TabShape - TabView) {
-                text(g, L"Выберите или нарисуйте контур", {1270, 269, 377, 33}, 20, ink, true);
+                text(g, studio::ui::choose_outline(), {1270, 269, 377, 33}, 20, ink, true);
                 studio::paint_shape_presets(g, outline());
                 for (size_t i = 0; i < studio::shape_presets.size(); ++i)
                     hit(studio::shape_preset_bounds(i), ShapePresetFirst + static_cast<int>(i));
                 pad.paint(g, outline(), {1270, 450, 377, 248});
-                text(g, L"Линия замкнётся автоматически.", {1270, 710, 377, 30}, 17, muted);
-                button(g, {1270, 756, 377, 49}, L"Вернуть форму капли", ResetShape);
+                text(g, studio::ui::auto_close(), {1270, 710, 377, 30}, 17, muted);
+                button(g, {1270, 756, 377, 49}, studio::ui::restore_drop(), ResetShape);
             } else
                 title_panel.paint(g, caption());
         }
         if (!status.empty())
             text(g, status, {1270, 825, 377, 20}, 13, muted);
-        button(g, {1270, 845, 377, 56}, L"Применить", Apply, true);
+        button(g, {1270, 845, 377, 56}, studio::ui::apply(), Apply, true);
     }
     int action_at(float x, float y) const {
         for (auto i = hits.rbegin(); i != hits.rend(); ++i)
@@ -710,7 +771,8 @@ struct Editor {
             return;
         const float t = std::clamp((x - 1274) / 370, 0.f, 1.f);
         auto& s = model.current();
-        if(id==OpenSize)preview_row=preview_delta=0;
+        if (id == OpenSize)
+            preview_row = preview_delta = 0;
         if (id == Size)
             s.size = studio::Diameters::for_space(s).dips(t);
         if (id == OpenSize)
@@ -745,7 +807,7 @@ struct Editor {
         finish_numeric();
         if (index >= model.spaces.size())
             return;
-        preview_row=preview_delta=0;
+        preview_row = preview_delta = 0;
         model.selected = index;
 
         status.clear();
@@ -789,10 +851,10 @@ struct Editor {
         HMENU menu = CreatePopupMenu();
         if (!menu)
             return;
-        AppendMenuW(menu, MF_STRING, Rename, L"Переименовать\tF2");
+        AppendMenuW(menu, MF_STRING, Rename, studio::ui::rename());
         AppendMenuW(menu, MF_STRING | (model.spaces.size() >= studio::max_spaces ? MF_GRAYED : 0), Duplicate,
-                    L"Дублировать\tCtrl+D");
-        AppendMenuW(menu, MF_STRING, Remove, L"Удалить\tDelete");
+                    studio::ui::duplicate());
+        AppendMenuW(menu, MF_STRING, Remove, studio::ui::remove());
         SetForegroundWindow(window);
         const UINT command =
             TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, window, nullptr);
@@ -842,7 +904,7 @@ struct Editor {
         HWND old = edit;
         edit = nullptr;
         if (!model.rename(value))
-            status = L"Имя пустое или уже используется";
+            status = studio::ui::name_error();
         else
             status.clear();
         DestroyWindow(old);
@@ -859,28 +921,25 @@ struct Editor {
     void apply() {
         finish_numeric();
         if (isolated) {
-            status = L"Тест: изменения проверены";
+            status = studio::ui::test_status();
             model.originals = model.spaces;
             model.dirty = false;
             return;
         }
-        if (!model.preserve_positions(studio::load_spaces())) {
-            status = L"Уберите лишние файлы. Лимит 36";
-            return;
-        }
+        model.preserve_positions(studio::load_spaces());
         if (!studio::save_spaces(model.spaces)) {
-            status = L"Не удалось сохранить настройки";
+            status = studio::ui::save_error();
             return;
         }
         model.originals = model.spaces;
         watch_current();
-        status =
-            studio::launch_peer(true) ? L"Сохранено. Виджеты обновлены" : L"Не удалось запустить виджеты";
+        status = studio::launch_peer(true) ? studio::ui::saved() : studio::ui::startup_error();
         model.dirty = false;
     }
     void action(int id) {
         finish_numeric();
-        if (model.spaces.empty() && id > 0 && id != Add && id != Apply && id != Help)
+        if (model.spaces.empty() && id > 0 && id != Add && id != Apply && id != Help && id != English &&
+            id != Russian)
             return;
         if (edit && id != Rename)
             finish_rename();
@@ -897,20 +956,24 @@ struct Editor {
             if (n < model.spaces.size()) {
                 select_space(n);
             }
-        } else if(id>=IconFirst && id<IconFirst+5){
-            preview_row=preview_delta=0;
-            model.current().icon_mode=static_cast<studio::IconMode>(id-IconFirst);
-            model.dirty=true;
-        } else if(id==IconMenu && !isolated){
-            HMENU menu=CreatePopupMenu();
-            if(menu){
-                for(int i=0;i<5;++i)
-                    AppendMenuW(menu,MF_STRING|(i==static_cast<int>(model.current().icon_mode)?MF_CHECKED:0),IconFirst+i,icon_names[i]);
-                POINT p{static_cast<LONG>(1360*sx),static_cast<LONG>(805*sy)};
-                ClientToScreen(window,&p);
-                const int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);
+        } else if (id >= IconFirst && id < IconFirst + 5) {
+            preview_row = preview_delta = 0;
+            model.current().icon_mode = static_cast<studio::IconMode>(id - IconFirst);
+            model.dirty = true;
+        } else if (id == IconMenu && !isolated) {
+            HMENU menu = CreatePopupMenu();
+            if (menu) {
+                for (int i = 0; i < 5; ++i)
+                    AppendMenuW(
+                        menu, MF_STRING | (i == static_cast<int>(model.current().icon_mode) ? MF_CHECKED : 0),
+                        IconFirst + i, icon_name(i));
+                POINT p{static_cast<LONG>(1360 * sx), static_cast<LONG>(805 * sy)};
+                ClientToScreen(window, &p);
+                const int choice =
+                    TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0, window, nullptr);
                 DestroyMenu(menu);
-                if(choice)action(choice);
+                if (choice)
+                    action(choice);
             }
         } else if (id == Palette && !isolated) {
             auto& current = model.current();
@@ -937,7 +1000,8 @@ struct Editor {
         } else if (id >= ShapePresetFirst &&
                    id < ShapePresetFirst + static_cast<int>(studio::shape_presets.size())) {
             pad.cancel();
-            outline() = studio::make_shape_preset(studio::shape_presets[static_cast<size_t>(id - ShapePresetFirst)]);
+            outline() =
+                studio::make_shape_preset(studio::shape_presets[static_cast<size_t>(id - ShapePresetFirst)]);
             model.dirty = true;
         } else if (id >= TabView && id <= TabTitle) {
             model.tab = id - TabView;
@@ -955,26 +1019,26 @@ struct Editor {
 
                     watch_current();
                 } else
-                    status = L"Максимум 16 пространств";
+                    status = studio::ui::space_limit();
                 break;
             case Remove: {
                 const auto folder = studio::space_folder(model.current());
                 std::error_code error;
                 const bool remains = !isolated && !folder.empty() && std::filesystem::exists(folder, error) &&
                                      !std::filesystem::is_empty(folder, error);
-                std::wstring prompt = L"Удалить пространство из студии? Файлы останутся на диске.";
+                std::wstring prompt = studio::ui::remove_prompt();
                 if (remains)
-                    prompt += L"\n\nПапка с файлами:\n" + folder.wstring();
-                if (isolated || MessageBoxW(window, prompt.c_str(), L"Удаление пространства",
+                    prompt += studio::ui::file_location() + folder.wstring();
+                if (isolated || MessageBoxW(window, prompt.c_str(), studio::ui::remove_space(),
                                             MB_YESNO | MB_ICONQUESTION) == IDYES) {
                     model.remove();
                     ensure_selected_visible();
 
                     watch_current();
                     if (remains) {
-                        status = L"Файлы сохранены: " + folder.wstring();
-                        MessageBoxW(window, (L"Файлы остались в папке:\n\n" + folder.wstring()).c_str(),
-                                    L"Файлы сохранены", MB_OK | MB_ICONINFORMATION);
+                        status = studio::ui::kept_prefix() + folder.wstring();
+                        MessageBoxW(window, (studio::ui::kept_folder() + folder.wstring()).c_str(),
+                                    studio::ui::kept(), MB_OK | MB_ICONINFORMATION);
                     }
                 }
                 break;
@@ -997,15 +1061,35 @@ struct Editor {
                 model.current().ripple = !model.current().ripple;
                 model.dirty = true;
                 break;
+            case English:
+            case Russian: {
+                const bool english = id == English;
+                if (studio::ui::english == english)
+                    break;
+                studio::ui::use_language(english);
+                // Only translate untouched starter names on first launch, never saved user names.
+                const std::array starters{studio::ui::starter, studio::ui::personal, studio::ui::projects};
+                for (size_t i = 0; i < model.spaces.size(); ++i) {
+                    auto& s = model.spaces[i];
+                    if (!model.originals[i].id.empty())
+                        continue;
+                    for (size_t j = 0; j < starters.size(); ++j)
+                        if (s.id == L"default-" + std::to_wstring(j) && s.name == model.originals[i].name) {
+                            s.name = model.originals[i].name = starters[j]();
+                        }
+                }
+                if (!isolated) {
+                    if (!studio::ui::save_language(studio::ui::language_path(), english))
+                        status = studio::ui::preference_error();
+                    if (auto peer = FindWindowW(studio::runtime_class, nullptr))
+                        PostMessageW(peer, studio::ui::language_message, english, 0);
+                }
+                break;
+            }
             case Help:
                 if (!isolated)
-                    MessageBoxW(window,
-                                L"Щёлкните по числу, чтобы ввести значение. Enter подтверждает ввод, Esc отменяет.\n\n"
-                                L"Наведите курсор на каплю и прокрутите колесо, чтобы увидеть остальные файлы.\n"
-                                L"За пузырёк сверху можно переместить свёрнутую каплю.\n\n"
-                                L"F2 — переименовать\nCtrl+D — дублировать\nDelete — удалить\n"
-                                L"Shift+F10 — меню пространства\nCtrl+S — применить изменения",
-                                L"Помощь", MB_OK | MB_ICONINFORMATION);
+                    MessageBoxW(window, studio::ui::help_body(), studio::ui::help(),
+                                MB_OK | MB_ICONINFORMATION);
                 break;
             case -1:
                 ShowWindow(window, SW_MINIMIZE);
@@ -1087,7 +1171,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 if (original.id == e->model.current().id)
                     studio::refresh_folder(original);
 
-            e->status = L"Содержимое папки обновлено";
+            e->status = studio::ui::folder_update();
             e->invalidate();
         }
         return 0;
@@ -1229,8 +1313,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     case WM_MOUSEWHEEL: {
         POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(window, &point);
-        if(point.x>=330*e->sx){
-            e->wheel_preview(point,GET_WHEEL_DELTA_WPARAM(wp));
+        if (point.x >= 330 * e->sx) {
+            e->wheel_preview(point, GET_WHEEL_DELTA_WPARAM(wp));
             return 0;
         }
         const int delta = GET_WHEEL_DELTA_WPARAM(wp) > 0 ? -1 : 1;
@@ -1257,7 +1341,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         e->finish_numeric();
         e->finish_rename();
         if (!e->isolated && e->model.dirty) {
-            const int result = MessageBoxW(window, L"Применить изменения перед закрытием?", L"Widget Studio",
+            const int result = MessageBoxW(window, studio::ui::close_question(), L"Widget Studio",
                                            MB_YESNOCANCEL | MB_ICONQUESTION);
             if (result == IDCANCEL)
                 return 0;
@@ -1297,11 +1381,12 @@ bool numeric_tests(Editor& e) {
     e.isolated = true;
     // Exercise the real child EDIT and window messages without showing the editor or saving settings.
     e.model = Model(studio::defaults());
-    for (const auto field : {NumericField::ClosedDiameter, NumericField::OpenDiameter,
-                             NumericField::Opacity, NumericField::Blur, NumericField::Duration,
-                             NumericField::TitleSize, NumericField::TitleX, NumericField::TitleY}) {
-        e.model.tab = field <= NumericField::Blur ? 0 :
-                      field == NumericField::Duration ? TabMotion - TabView : TabTitle - TabView;
+    for (const auto field :
+         {NumericField::ClosedDiameter, NumericField::OpenDiameter, NumericField::Opacity, NumericField::Blur,
+          NumericField::Duration, NumericField::TitleSize, NumericField::TitleX, NumericField::TitleY}) {
+        e.model.tab = field <= NumericField::Blur       ? 0
+                      : field == NumericField::Duration ? TabMotion - TabView
+                                                        : TabTitle - TabView;
         const auto rect = Editor::numeric_rect(field);
         if (e.numeric_at(rect.X + rect.Width / 2, rect.Y + rect.Height / 2) != field)
             return false;
@@ -1332,20 +1417,23 @@ bool numeric_tests(Editor& e) {
     if (!e.begin_numeric(NumericField::Opacity))
         return false;
     SetWindowTextW(e.numeric_edit, L"12x");
-    SendMessageW(e.window, WM_COMMAND, MAKEWPARAM(102, EN_KILLFOCUS), reinterpret_cast<LPARAM>(e.numeric_edit));
+    SendMessageW(e.window, WM_COMMAND, MAKEWPARAM(102, EN_KILLFOCUS),
+                 reinterpret_cast<LPARAM>(e.numeric_edit));
     if (e.numeric_edit || e.model.current().transparency != opacity || e.model.dirty || e.status.empty())
         return false;
     if (!e.begin_numeric(NumericField::Blur))
         return false;
     SetWindowTextW(e.numeric_edit, L"-9");
-    SendMessageW(e.window, WM_COMMAND, MAKEWPARAM(102, EN_KILLFOCUS), reinterpret_cast<LPARAM>(e.numeric_edit));
+    SendMessageW(e.window, WM_COMMAND, MAKEWPARAM(102, EN_KILLFOCUS),
+                 reinterpret_cast<LPARAM>(e.numeric_edit));
     if (e.numeric_edit || e.model.current().blur != 0)
         return false;
     if (!e.begin_numeric(NumericField::Duration))
         return false;
     SetWindowTextW(e.numeric_edit, L"2000");
     e.action(Apply);
-    if (e.numeric_edit || e.model.current().duration != 1600 || e.model.dirty || e.model.phase(0) != Phase::Applied)
+    if (e.numeric_edit || e.model.current().duration != 1600 || e.model.dirty ||
+        e.model.phase(0) != Phase::Applied)
         return false;
     for (const auto field : {NumericField::ClosedDiameter, NumericField::OpenDiameter}) {
         if (!e.begin_numeric(field))
@@ -1353,7 +1441,8 @@ bool numeric_tests(Editor& e) {
         SetWindowTextW(e.numeric_edit, L"9999999999999999999999999");
         SendMessageW(e.numeric_edit, WM_KEYDOWN, VK_RETURN, 0);
         const auto monitor = studio::Diameters::for_space(e.model.current());
-        const int value = field == NumericField::ClosedDiameter ? e.model.current().size : e.model.current().expanded_size;
+        const int value =
+            field == NumericField::ClosedDiameter ? e.model.current().size : e.model.current().expanded_size;
         if (value != monitor.dips(1.f))
             return false;
     }
@@ -1406,7 +1495,8 @@ bool tests(Editor& e) {
     auto previous = SelectObject(dc, image);
     e.display(dc, 1200, 680);
     const auto full = e.paints;
-    if(e.action_at(90,885)!=Help || !e.key_action(VK_F1,false,false) || e.model.dirty)return false;
+    if (e.action_at(90, 885) != Help || !e.key_action(VK_F1, false, false) || e.model.dirty)
+        return false;
     e.sizing = true;
     for (int i = 1; i <= 12; ++i)
         e.display(dc, 1200 + i * 20, 680 + i * 8);
@@ -1419,11 +1509,28 @@ bool tests(Editor& e) {
     if (!full || !reused || e.paints != full + 1)
         return false;
     e.model = Model(studio::defaults());
-    e.model.current().icon_mode=studio::IconMode::Large;
-    e.wheel_preview({static_cast<LONG>(782*e.sx),static_cast<LONG>(487*e.sy)},-WHEEL_DELTA);
-    if(e.preview_row!=1 || e.model.dirty)return false;
+    const auto before = e.model.spaces;
+    if (e.action_at(275, 887) != English || e.action_at(211, 887) != Russian)
+        return false;
+    e.action(English);
+    if (!studio::ui::english || std::wstring(e.icon_name(3)) != L"Large" || e.model.dirty ||
+        e.model.spaces != before)
+        return false;
+    e.action(Add);
+    if (e.model.current().name != L"Space 4")
+        return false;
+    const auto draft = e.model.current();
+    e.action(Russian);
+    if (studio::ui::english || !e.model.dirty || e.model.current() != draft ||
+        e.model.phase(3) != Phase::Draft)
+        return false;
+    e.model = Model(studio::defaults());
+    e.model.current().icon_mode = studio::IconMode::Large;
+    e.wheel_preview({static_cast<LONG>(782 * e.sx), static_cast<LONG>(487 * e.sy)}, -WHEEL_DELTA);
+    if (e.preview_row != 1 || e.model.dirty)
+        return false;
     e.select_space(0);
-    e.model.current().icon_mode=studio::IconMode::Desktop;
+    e.model.current().icon_mode = studio::IconMode::Desktop;
     e.action(Simulate);
     (void)e.preview.advance(studio::drop::Motion::Seconds(2));
     if (e.preview.progress() != 0)
@@ -1499,10 +1606,12 @@ bool tests(Editor& e) {
     if (e.model.current().visible)
         return false;
     e.model.current().custom_rgb = 0x336699;
-    e.action(IconFirst+3);
-    if(e.model.current().icon_mode!=studio::IconMode::Large || !e.preview_frame().grid.columns)return false;
-    e.action(IconFirst+4);
-    if(e.preview_frame().grid.columns)return false;
+    e.action(IconFirst + 3);
+    if (e.model.current().icon_mode != studio::IconMode::Large || !e.preview_frame().grid.columns)
+        return false;
+    e.action(IconFirst + 4);
+    if (e.preview_frame().grid.columns)
+        return false;
     e.action(ResetTint);
     e.set_slider(Size, 1644);
     if (e.model.current().custom_rgb != -1 || e.model.current().tint != 0 ||
@@ -1544,7 +1653,8 @@ bool tests(Editor& e) {
         for (size_t j = 0; j < studio::shape_presets.size(); ++j) {
             const auto card = studio::shape_preset_bounds(j);
             Color fill;
-            if (presetImage.GetPixel(static_cast<INT>(card.X + 10), static_cast<INT>(card.Y + 20), &fill) != Ok ||
+            if (presetImage.GetPixel(static_cast<INT>(card.X + 10), static_cast<INT>(card.Y + 20), &fill) !=
+                    Ok ||
                 fill.GetValue() != (i == j ? Color(255, 43, 74, 96) : Color(255, 44, 51, 63)).GetValue())
                 return false;
         }
@@ -1567,8 +1677,7 @@ bool tests(Editor& e) {
     e.pad.move(1570, 488);
     e.pad.move(1460, 670);
     if (!e.pad.finish(e.outline()) || studio::selected_shape_preset(e.outline()) ||
-        !e.model.current().open_shape.custom() ||
-        e.model.current().closed_shape.custom())
+        !e.model.current().open_shape.custom() || e.model.current().closed_shape.custom())
         return false;
     e.action(ResetShape);
     if (e.outline().custom())
@@ -1611,6 +1720,10 @@ bool tests(Editor& e) {
     e.action(Remove);
     if (!e.model.spaces.empty())
         return false;
+    e.action(English);
+    if (!studio::ui::english || !e.model.spaces.empty())
+        return false;
+    e.action(Russian);
     e.action(Duplicate);
     if (!e.model.spaces.empty())
         return false;
@@ -1631,8 +1744,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
         }
     } apartment;
     if (FAILED(apartment.result)) {
-        MessageBoxW(nullptr, L"Не удалось инициализировать Windows OLE для работы с файлами.",
-                    L"Widget Studio", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, studio::ui::ole_error(), L"Widget Studio", MB_OK | MB_ICONERROR);
         return 1;
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1645,6 +1757,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
     int result = 0;
     const bool test = argc > 1 && std::wstring(argv[1]) == L"--test";
     const bool snapshot = argc > 2 && std::wstring(argv[1]) == L"--snapshot";
+    if (!test && !snapshot)
+        studio::ui::use_language(studio::ui::load_language(studio::ui::language_path()));
+    if (snapshot && std::wstring(argv[argc - 1]) == L"en")
+        studio::ui::use_language(true);
     if (!test && !snapshot && FindWindowW(studio::studio_class, nullptr)) {
         studio::launch_peer(false);
         LocalFree(argv);
@@ -1653,7 +1769,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
     }
     {
         Editor editor(test || snapshot ? studio::defaults() : studio::load_spaces());
-        if(!test && !snapshot) editor.desktop_size=studio::desktop_icon_size();
+        if (!test && !snapshot)
+            editor.desktop_size = studio::desktop_icon_size();
         std::error_code config_error;
         if (!test && !snapshot && !std::filesystem::exists(studio::config_path(), config_error))
             for (auto& initial : editor.model.originals)
@@ -1661,6 +1778,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
         if (snapshot) {
             editor.model.spaces[1].blur += 1;
             editor.model.originals[2].id.clear();
+            if (argc > 3 && std::wstring(argv[3]) == L"motion")
+                editor.model.tab = TabMotion - TabView;
             if (argc > 3 && std::wstring(argv[3]) == L"shape")
                 editor.model.tab = TabShape - TabView;
             if (argc > 3 && std::wstring(argv[3]) == L"title") {
@@ -1696,7 +1815,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
                     result = 4;
                 else if (test) {
                     result = tests(editor) && GetClassLongPtrW(window, GCLP_HICON) &&
-                             GetClassLongPtrW(window, GCLP_HICONSM) ? 0 : 5;
+                                     GetClassLongPtrW(window, GCLP_HICONSM)
+                                 ? 0
+                                 : 5;
                     DestroyWindow(window);
                 } else {
                     editor.watch_current();

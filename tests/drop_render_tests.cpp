@@ -106,6 +106,24 @@ int wmain(int argc, wchar_t** argv) {
     real.open_title.visible = false;
     if (sample() == titled)
         return 15;
+    const auto real_file = sample();
+    studio::ui::use_language(true);
+    if (sample() != real_file)
+        return 18;
+    real.items.clear();
+    const auto english = sample();
+    studio::ui::use_language(false);
+    if (sample() == english)
+        return 19;
+    real = studio::defaults().front();
+    open = {420, 1.f};
+    studio::set_diameters(open, 144, 392, &real);
+    studio::configure_icons(open, real, 392, 1, 48);
+    const auto first_page = sample();
+    if (!open.wheel(-120, 9) || sample() == first_page)
+        return 20;
+    if (!open.wheel(120, 9) || sample() != first_page)
+        return 21;
     DestroyWindow(recipient);
     if (pending.empty() || resolved.empty() || pending == resolved)
         return 6;

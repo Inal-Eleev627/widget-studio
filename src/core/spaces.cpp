@@ -13,7 +13,7 @@
 #include <limits>
 
 namespace studio {
-int desktop_icon_size(){
+int desktop_icon_size() {
     using Microsoft::WRL::ComPtr;
     ComPtr<IShellWindows> windows;
     ComPtr<IDispatch> dispatch;
@@ -21,18 +21,20 @@ int desktop_icon_size(){
     ComPtr<IShellBrowser> browser;
     ComPtr<IShellView> view;
     ComPtr<IFolderView2> folder;
-    VARIANT location{},empty{};
-    location.vt=VT_I4;
-    location.lVal=CSIDL_DESKTOP;
-    long handle=0;
-    int size=0;
+    VARIANT location{}, empty{};
+    location.vt = VT_I4;
+    location.lVal = CSIDL_DESKTOP;
+    long handle = 0;
+    int size = 0;
     FOLDERVIEWMODE mode{};
-    if(SUCCEEDED(CoCreateInstance(CLSID_ShellWindows,nullptr,CLSCTX_LOCAL_SERVER,IID_PPV_ARGS(&windows))) &&
-       windows->FindWindowSW(&location,&empty,SWC_DESKTOP,&handle,SWFO_NEEDDISPATCH,&dispatch)==S_OK &&
-       dispatch && SUCCEEDED(dispatch.As(&provider)) &&
-       SUCCEEDED(provider->QueryService(SID_STopLevelBrowser,IID_PPV_ARGS(&browser))) &&
-       SUCCEEDED(browser->QueryActiveShellView(&view)) && view && SUCCEEDED(view.As(&folder)) &&
-       SUCCEEDED(folder->GetViewModeAndIconSize(&mode,&size)) && size>0)
+    if (SUCCEEDED(
+            CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&windows))) &&
+        windows->FindWindowSW(&location, &empty, SWC_DESKTOP, &handle, SWFO_NEEDDISPATCH, &dispatch) ==
+            S_OK &&
+        dispatch && SUCCEEDED(dispatch.As(&provider)) &&
+        SUCCEEDED(provider->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&browser))) &&
+        SUCCEEDED(browser->QueryActiveShellView(&view)) && view && SUCCEEDED(view.As(&folder)) &&
+        SUCCEEDED(folder->GetViewModeAndIconSize(&mode, &size)) && size > 0)
         return size;
     return 48;
 }
@@ -57,11 +59,12 @@ bool valid(const Spaces& spaces) {
         if (!valid_id(space.id) || std::find(ids.begin(), ids.end(), space.id) != ids.end())
             return false;
         ids.push_back(space.id);
-        if(space.icon_mode<IconMode::Desktop || space.icon_mode>IconMode::Adaptive) return false;
-        if (space.custom_rgb < -1 || space.custom_rgb>0xffffff || !text_valid(space.name, 128) || space.items.size() > max_items || space.size < 1 ||
-            space.expanded_size < 1 || space.tint < 0 || space.tint > 4 || space.transparency < 0 ||
-            space.transparency > 100 || space.blur < 0 || space.blur > 36 || space.duration < 300 ||
-            space.duration > 1600)
+        if (space.icon_mode < IconMode::Desktop || space.icon_mode > IconMode::Adaptive)
+            return false;
+        if (space.custom_rgb < -1 || space.custom_rgb > 0xffffff || !text_valid(space.name, 128) ||
+            space.items.size() > max_items || space.size < 1 || space.expanded_size < 1 || space.tint < 0 ||
+            space.tint > 4 || space.transparency < 0 || space.transparency > 100 || space.blur < 0 ||
+            space.blur > 36 || space.duration < 300 || space.duration > 1600)
             return false;
         for (const auto& item : space.items) {
             if (!text_valid(item.name, 260))
@@ -190,18 +193,26 @@ bool refresh_folder(Space& space, const std::filesystem::path& config) {
     space.items = std::move(next);
     return true;
 }
+const std::wstring& sample_name(int index) {
+    static const std::array<std::wstring, 9> ru{L"Figma",     ui::brief.russian,  ui::mountains.russian,
+                                                L"Blender",   ui::house.russian,  ui::estimate.russian,
+                                                L"Photoshop", ui::sketch.russian, ui::sea.russian};
+    static const std::array<std::wstring, 9> en{
+        L"Figma",     ui::brief.english_text,  ui::mountains.english_text,
+        L"Blender",   ui::house.english_text,  ui::estimate.english_text,
+        L"Photoshop", ui::sketch.english_text, ui::sea.english_text};
+    return (ui::english ? en : ru).at(index);
+}
 Spaces defaults() {
     Spaces spaces(3);
     for (size_t i = 0; i < spaces.size(); ++i)
         spaces[i].id = L"default-" + std::to_wstring(i);
-    spaces[1].name = L"Личное";
+    spaces[1].name = studio::ui::personal();
     spaces[1].tint = 2;
-    spaces[2].name = L"Проекты";
+    spaces[2].name = studio::ui::projects();
     spaces[2].tint = 3;
-    const std::array names{L"Figma", L"Бриф",      L"Горы.jpg",  L"Blender", L"Дом.png",
-                           L"Смета", L"Photoshop", L"Эскиз.pdf", L"Море.mp4"};
-    for (std::size_t i = 0; i < names.size(); ++i)
-        spaces[0].items.push_back({names[i], {}, static_cast<int>(i)});
+    for (int i = 0; i < 9; ++i)
+        spaces[0].items.push_back({sample_name(i), {}, i});
     return spaces;
 }
 std::filesystem::path config_path() {
@@ -229,15 +240,16 @@ Spaces load_spaces(const std::filesystem::path& input) {
         for (int i = 0; i < count; ++i) {
             Space space;
             const auto group = section(static_cast<std::size_t>(i));
-            int icons=0;
-            if(number(path,group,L"iconMode",icons) && icons>=0 && icons<=static_cast<int>(IconMode::Adaptive))
-                space.icon_mode=static_cast<IconMode>(icons);
+            int icons = 0;
+            if (number(path, group, L"iconMode", icons) && icons >= 0 &&
+                icons <= static_cast<int>(IconMode::Adaptive))
+                space.icon_mode = static_cast<IconMode>(icons);
             space.name = read(path, group, L"name");
-            number(path,group,L"waterRGB",space.custom_rgb);
-            if(!number(path,group,L"expandedSize",space.expanded_size)) {
-                int previous=144;
-                number(path,group,L"size",previous);
-                space.expanded_size=MulDiv(previous,95,35);
+            number(path, group, L"waterRGB", space.custom_rgb);
+            if (!number(path, group, L"expandedSize", space.expanded_size)) {
+                int previous = 144;
+                number(path, group, L"size", previous);
+                space.expanded_size = MulDiv(previous, 95, 35);
             }
             space.closed_shape = Shape::decode(read(path, group, L"closedShape"));
             space.open_shape = Shape::decode(read(path, group, L"openShape"));
@@ -306,8 +318,9 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
             const auto group = section(i);
             // Folder contents are discovered on load. Persist samples and external references only.
             std::vector<const Item*> links;
-            for(const auto& item:s.items)
-                if(!managed_item(s,item,path))links.push_back(&item);
+            for (const auto& item : s.items)
+                if (!managed_item(s, item, path))
+                    links.push_back(&item);
             ok = write_text(temporary, group, L"id", s.id) && write_text(temporary, group, L"name", s.name) &&
                  write_number(temporary, group, L"x", s.x) && write_number(temporary, group, L"y", s.y) &&
                  write_number(temporary, group, L"size", s.size) &&

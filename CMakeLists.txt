@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(WidgetStudio VERSION 0.3.0 LANGUAGES CXX)
+project(WidgetStudio VERSION 0.4.0 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
     set_property(GLOBAL PROPERTY USE_FOLDERS ON)
@@ -45,7 +45,7 @@ if(WIN32)
     add_subdirectory(src/studio)
     install(TARGETS WidgetStudio WidgetRuntime RUNTIME DESTINATION .)
     install(DIRECTORY assets DESTINATION .)
-    install(FILES docs/QUICKSTART.txt DESTINATION .)
+    install(FILES docs/QUICKSTART.txt docs/QUICKSTART.en.txt DESTINATION .)
 endif()
 
 if(BUILD_TESTING)

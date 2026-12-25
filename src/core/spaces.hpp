@@ -1,4 +1,5 @@
 #pragma once
+#include "language.hpp"
 #include "title_style.hpp"
 #include "shape.hpp"
 #include <string>
@@ -16,15 +17,15 @@ struct Item {
 enum class IconMode { Desktop, Small, Medium, Large, Adaptive };
 int desktop_icon_size();
 struct Space {
-    IconMode icon_mode=IconMode::Desktop;
-    std::wstring name = L"Студия";
+    IconMode icon_mode = IconMode::Desktop;
+    std::wstring name = studio::ui::starter();
     std::vector<Item> items;
-    int x = -1, y = -1;    // center in screen pixels, pair (-1,-1) means auto-place
-    int size = 144;        // Independent diameters in DIPs, bounded by the current work area on display.
+    int x = -1, y = -1; // center in screen pixels, pair (-1,-1) means auto-place
+    int size = 144;     // Independent diameters in DIPs, bounded by the current work area on display.
     Shape closed_shape, open_shape;
-    TitleStyle closed_title=TitleStyle::closed(), open_title;
+    TitleStyle closed_title = TitleStyle::closed(), open_title;
     int expanded_size = 392;
-    int custom_rgb = -1; // 0xRRGGBB; -1 retains the original water preset.
+    int custom_rgb = -1;   // 0xRRGGBB; -1 retains the original water preset.
     int tint = 0;          // 0 blue, 1 lilac, 2 peach, 3 mint, 4 pink
     int transparency = 65; // 0..100
     int blur = 18;         // 0..36
@@ -37,6 +38,7 @@ struct Space {
 using Spaces = std::vector<Space>;
 inline constexpr int max_items = 1024;
 inline constexpr int max_spaces = 16;
+const std::wstring& sample_name(int index);
 Spaces defaults();
 std::filesystem::path config_path();
 std::filesystem::path space_folder(const Space& space, const std::filesystem::path& config = config_path());

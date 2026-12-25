@@ -27,6 +27,13 @@ int main() {
                      (L"WidgetStudioTests-" + std::to_wstring(GetCurrentProcessId()));
     std::filesystem::create_directories(directory);
     const auto config = directory / L"spaces.ini";
+    const auto preferences = directory / L"ui.ini";
+    check(!studio::ui::load_language(preferences), "default Russian");
+    check(studio::ui::save_language(preferences, true) && studio::ui::load_language(preferences),
+          "restore English");
+    check(!std::filesystem::exists(config), "language never applies drafts");
+    check(studio::ui::save_language(preferences, false) && !studio::ui::load_language(preferences),
+          "restore Russian");
     for (size_t i = 0; i < studio::shape_presets.size(); ++i) {
         auto presets = studio::defaults();
         const auto closed = studio::shape_presets[i];
@@ -44,27 +51,31 @@ int main() {
     check(studio::save_spaces({}, config) && studio::load_spaces(config).empty(),
           "deleting the last space persists");
     spaces[0].name = L"  Тест 漢字 = [\"цитата\"]  ";
-    spaces[0].icon_mode=studio::IconMode::Large;
+    spaces[0].icon_mode = studio::IconMode::Large;
     spaces[0].size = 365;
-    spaces[0].closed_title.visible=true;
-    spaces[0].closed_title.x=64;
-    spaces[0].open_title.visible=false;
-    spaces[0].open_title.font=L"Arial";
+    spaces[0].closed_title.visible = true;
+    spaces[0].closed_title.x = 64;
+    spaces[0].open_title.visible = false;
+    spaces[0].open_title.font = L"Arial";
     spaces[0].closed_shape.radii.fill(.723481f);
     spaces[0].open_shape.radii.fill(.5123f);
     spaces[0].expanded_size = 987;
-    spaces[0].custom_rgb=0x38A751;
+    spaces[0].custom_rgb = 0x38A751;
     spaces[0].x = -2048;
     spaces[0].y = 120;
     spaces[0].visible = false;
     check(studio::save_spaces(spaces, config), "save");
     auto restored = studio::load_spaces(config);
-    check(restored.front().icon_mode==studio::IconMode::Large,"icon sizing round trip");
-    check(restored.front().custom_rgb==0x38A751,"custom water color round trip");
-    check(restored[0].open_shape==spaces[0].open_shape && restored[0].closed_shape==spaces[0].closed_shape,"both shapes persisted");
-    check(restored[0].closed_title==spaces[0].closed_title && restored[0].open_title==spaces[0].open_title,"independent title visibility and style");
-    check(restored[0].name == spaces[0].name && restored[0].size == 365 && restored[0].expanded_size==987 && restored[0].x == -2048 &&
-              !restored[0].visible,
+    check(restored.front().icon_mode == studio::IconMode::Large, "icon sizing round trip");
+    check(restored.front().custom_rgb == 0x38A751, "custom water color round trip");
+    check(restored[0].open_shape == spaces[0].open_shape &&
+              restored[0].closed_shape == spaces[0].closed_shape,
+          "both shapes persisted");
+    check(restored[0].closed_title == spaces[0].closed_title &&
+              restored[0].open_title == spaces[0].open_title,
+          "independent title visibility and style");
+    check(restored[0].name == spaces[0].name && restored[0].size == 365 && restored[0].expanded_size == 987 &&
+              restored[0].x == -2048 && !restored[0].visible,
           "round trip");
     spaces[0].size = 0;
     check(!studio::save_spaces(spaces, config), "reject invalid size");
@@ -124,9 +135,11 @@ int main() {
     check(studio::refresh_folder(migrated, config) && migrated.items.size() == 2,
           "remove stale disk entries");
     check(!studio::refresh_folder(migrated, config), "unchanged directory requires no redraw");
-    for(int i=0;i<60;++i)std::ofstream(folder/(std::to_wstring(i)+L".txt"))<<"sample";
-    check(studio::refresh_folder(migrated,config) && migrated.items.size()==62,"discover overflow beyond first 36");
-    check(studio::save_spaces(legacy,config) && studio::load_spaces(config)[0].items.size()==62,
+    for (int i = 0; i < 60; ++i)
+        std::ofstream(folder / (std::to_wstring(i) + L".txt")) << "sample";
+    check(studio::refresh_folder(migrated, config) && migrated.items.size() == 62,
+          "discover overflow beyond first 36");
+    check(studio::save_spaces(legacy, config) && studio::load_spaces(config)[0].items.size() == 62,
           "restore all folder rows and external references");
     space.name = L"invalid\nname";
     check(!studio::save_spaces({space}, config), "reject multiline values");

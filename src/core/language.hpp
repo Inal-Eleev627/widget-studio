@@ -1,0 +1,148 @@
+#pragma once
+#include <filesystem>
+
+namespace studio::ui {
+// Language changes and screen painting run on the UI thread in each process.
+inline bool english = false;
+inline constexpr unsigned language_message = 0x8000 + 81;
+struct Text {
+    const wchar_t* russian;
+    const wchar_t* english_text;
+    const wchar_t* operator()() const { return english ? english_text : russian; }
+};
+bool load_language(const std::filesystem::path& file);
+bool save_language(const std::filesystem::path& file, bool use_english);
+std::filesystem::path language_path();
+void use_language(bool use_english);
+
+inline constexpr Text selected{L"Выбрано объектов — ", L"Items selected — "};
+inline constexpr Text confirm_delete{L"Удалить с диска?\n\n", L"Delete from disk?\n\n"};
+inline constexpr Text delete_warning{
+    L"\n\nДля ссылок на внешние файлы будет удалён сам файл. Для ярлыков — только ярлык.",
+    L"\n\nDeleting an external reference deletes the original file. Deleting a shortcut removes only the "
+    L"shortcut."};
+inline constexpr Text delete_files{L"Удаление файлов", L"Delete files"};
+inline constexpr Text permanent_question{L"Удалить выбранные объекты без возможности восстановления?",
+                                         L"Permanently delete the selected items?"};
+inline constexpr Text permanent_title{L"Удаление без восстановления", L"Permanent deletion"};
+inline constexpr Text starter{L"Студия", L"Studio"};
+inline constexpr Text personal{L"Личное", L"Personal"};
+inline constexpr Text projects{L"Проекты", L"Projects"};
+inline constexpr Text brief{L"Бриф", L"Brief"};
+inline constexpr Text mountains{L"Горы.jpg", L"Mountains.jpg"};
+inline constexpr Text house{L"Дом.png", L"House.png"};
+inline constexpr Text estimate{L"Смета", L"Budget"};
+inline constexpr Text sketch{L"Эскиз.pdf", L"Sketch.pdf"};
+inline constexpr Text sea{L"Море.mp4", L"Sea.mp4"};
+inline constexpr Text drop_here{L"Перетащите файлы сюда", L"Drop files here"};
+inline constexpr Text open_error{L"Не удалось открыть файл", L"Could not open file"};
+inline constexpr Text new_folder{L"Новая папка", L"New folder"};
+inline constexpr Text folder_prefix{L"Новая папка (", L"New folder ("};
+inline constexpr Text open_folder{L"Открыть папку пространства", L"Open space folder"};
+inline constexpr Text paste{L"Вставить\tCtrl+V", L"Paste\tCtrl+V"};
+inline constexpr Text paste_link{L"Вставить ярлык\tCtrl+Shift+V", L"Paste shortcut\tCtrl+Shift+V"};
+inline constexpr Text create_folder{L"Создать папку\tCtrl+Shift+N", L"New folder\tCtrl+Shift+N"};
+inline constexpr Text refresh{L"Обновить\tF5", L"Refresh\tF5"};
+inline constexpr Text open_studio{L"Открыть студию", L"Open Studio"};
+inline constexpr Text quit{L"Закрыть виджеты", L"Exit widgets"};
+inline constexpr Text tray_tip{L"Widget Studio — пространства рабочего стола",
+                               L"Widget Studio — Desktop spaces"};
+inline constexpr Text copy_suffix{L" — копия", L" — copy"};
+inline constexpr Text numbered_copy{L" — копия ", L" — copy "};
+inline constexpr Text space_prefix{L"Пространство ", L"Space "};
+inline constexpr Text integer_only{L"Введите целое число", L"Enter a whole number"};
+inline constexpr Text desktop_icons{L"Как на рабочем столе", L"Match desktop"};
+inline constexpr Text small_icons{L"Мелкие", L"Small"};
+inline constexpr Text medium_icons{L"Средние", L"Medium"};
+inline constexpr Text large_icons{L"Крупные", L"Large"};
+inline constexpr Text adaptive_icons{L"Адаптивные", L"Adaptive"};
+inline constexpr Text demo{L"Предпросмотр · демо-файлы", L"Preview · sample files"};
+inline constexpr Text rest{L"В покое", L"Collapsed"};
+inline constexpr Text expanded{L"Раскрыто", L"Expanded"};
+inline constexpr Text simulate{L"Симуляция", L"Simulate"};
+inline constexpr Text my_widgets{L"Мои виджеты", L"My widgets"};
+inline constexpr Text spaces{L"ПРОСТРАНСТВА", L"SPACES"};
+inline constexpr Text draft{L"Новое", L"New"};
+inline constexpr Text changed{L"Есть изменения", L"Pending changes"};
+inline constexpr Text applied{L"Применено", L"Applied"};
+inline constexpr Text add{L"＋  Добавить виджет", L"＋  Add widget"};
+inline constexpr Text help{L"Помощь", L"Help"};
+inline constexpr Text no_spaces{L"Пространств пока нет", L"No spaces yet"};
+inline constexpr Text create_drop{L"Создать каплю", L"Create a drop"};
+inline constexpr Text apply{L"Применить", L"Apply"};
+inline constexpr Text drop{L"Капля", L"Drop"};
+inline constexpr Text view{L"Вид", L"Style"};
+inline constexpr Text motion{L"Движение", L"Motion"};
+inline constexpr Text shape{L"Форма", L"Shape"};
+inline constexpr Text title{L"Название", L"Title"};
+inline constexpr Text tint{L"Оттенок воды", L"Water tint"};
+inline constexpr Text reset{L"Сбросить", L"Reset"};
+inline constexpr Text open_size{L"В раскрытом виде", L"Expanded"};
+inline constexpr Text transparency{L"Прозрачность", L"Transparency"};
+inline constexpr Text blur{L"Размытие", L"Blur"};
+inline constexpr Text ripple{L"Рябь при наведении", L"Ripple on hover"};
+inline constexpr Text icons{L"Значки", L"Icons"};
+inline constexpr Text water_motion{L"Движение воды", L"Water motion"};
+inline constexpr Text duration{L"Длительность", L"Duration"};
+inline constexpr Text ms{L" мс", L" ms"};
+inline constexpr Text hover_open{L"Наведение раскрывает пространство.",
+                                 L"Hover over the space to expand it."};
+inline constexpr Text hover_close{L"Уход курсора собирает каплю.", L"Move away to collapse it."};
+inline constexpr Text idle{L"В покое анимация не расходует CPU.", L"Animation stops when the space is idle."};
+inline constexpr Text drag_top{L"Потяните за пузырёк сверху, чтобы", L"Drag the bubble at the top"};
+inline constexpr Text drag_bottom{L"переместить свёрнутую каплю.", L"to move a collapsed space."};
+inline constexpr Text choose_outline{L"Выберите или нарисуйте контур", L"Choose or draw an outline"};
+inline constexpr Text auto_close{L"Линия замкнётся автоматически.", L"The outline closes automatically."};
+inline constexpr Text restore_drop{L"Вернуть форму капли", L"Restore drop shape"};
+inline constexpr Text rename{L"Переименовать\tF2", L"Rename\tF2"};
+inline constexpr Text duplicate{L"Дублировать\tCtrl+D", L"Duplicate\tCtrl+D"};
+inline constexpr Text remove{L"Удалить\tDelete", L"Delete\tDelete"};
+inline constexpr Text name_error{L"Имя пустое или уже используется", L"Enter a unique, nonempty name"};
+inline constexpr Text test_status{L"Тест: изменения проверены", L"Test changes verified"};
+inline constexpr Text save_error{L"Не удалось сохранить настройки", L"Could not save settings"};
+inline constexpr Text saved{L"Сохранено. Виджеты обновлены", L"Saved. Widgets updated"};
+inline constexpr Text startup_error{L"Не удалось запустить виджеты", L"Could not start widgets"};
+inline constexpr Text space_limit{L"Максимум 16 пространств", L"Limit of 16 spaces"};
+inline constexpr Text remove_prompt{L"Удалить пространство из студии? Файлы останутся на диске.",
+                                    L"Remove this space from Studio? Your files will remain on disk."};
+inline constexpr Text file_location{L"\n\nПапка с файлами:\n", L"\n\nFolder location:\n"};
+inline constexpr Text remove_space{L"Удаление пространства", L"Remove space"};
+inline constexpr Text kept_prefix{L"Файлы сохранены: ", L"Files kept in "};
+inline constexpr Text kept_folder{L"Файлы остались в папке:\n\n",
+                                  L"Your files are still in this folder:\n\n"};
+inline constexpr Text kept{L"Файлы сохранены", L"Files kept"};
+inline constexpr Text folder_update{L"Содержимое папки обновлено", L"Folder contents updated"};
+inline constexpr Text close_question{L"Применить изменения перед закрытием?",
+                                     L"Apply changes before closing?"};
+inline constexpr Text ole_error{L"Не удалось инициализировать Windows OLE для работы с файлами.",
+                                L"Could not initialize Windows OLE for file operations."};
+inline constexpr Text show_title{L"Показывать название", L"Show title"};
+inline constexpr Text font{L"Шрифт", L"Font"};
+inline constexpr Text bold{L"Жирный", L"Bold"};
+inline constexpr Text italic{L"Курсив", L"Italic"};
+inline constexpr Text underline{L"Подчерк.", L"Underline"};
+inline constexpr Text shadow_on{L"✓  Тень", L"✓  Shadow"};
+inline constexpr Text shadow{L"Тень", L"Shadow"};
+inline constexpr Text size{L"Размер", L"Size"};
+inline constexpr Text horizontal{L"По горизонтали", L"Horizontal"};
+inline constexpr Text vertical{L"По вертикали", L"Vertical"};
+inline constexpr Text title_drag{L"Перетащите название в предпросмотре.", L"Drag the title in the preview."};
+inline constexpr Text title_position{L"Положение задаёт центр надписи.",
+                                     L"Position sets the center of the title."};
+inline constexpr Text circle{L"Круг", L"Circle"};
+inline constexpr Text square{L"Квадрат", L"Square"};
+inline constexpr Text triangle{L"Треугольник", L"Triangle"};
+inline constexpr Text diamond{L"Ромб", L"Diamond"};
+inline constexpr Text pentagon{L"Пятиугольник", L"Pentagon"};
+inline constexpr Text hexagon{L"Шестиугольник", L"Hexagon"};
+inline constexpr Text preference_error{L"Не удалось сохранить выбор языка",
+                                       L"Could not save language preference"};
+inline constexpr Text help_body{
+    L"Щёлкните по числу, чтобы ввести значение. Enter подтверждает ввод, Esc отменяет.\n\nНаведите курсор на "
+    L"каплю и прокрутите колесо, чтобы увидеть остальные файлы.\nЗа пузырёк сверху можно переместить "
+    L"свёрнутую каплю.\n\nF2 — переименовать\nCtrl+D — дублировать\nDelete — удалить\nShift+F10 — меню "
+    L"пространства\nCtrl+S — применить изменения",
+    L"Click a number to enter a value. Press Enter to confirm or Esc to cancel.\n\nHover over the drop and "
+    L"use the mouse wheel to see more files.\nDrag the bubble at the top to move a collapsed drop.\n\nF2 — "
+    L"Rename\nCtrl+D — Duplicate\nDelete — Remove\nShift+F10 — Space menu\nCtrl+S — Apply changes"};
+} // namespace studio::ui

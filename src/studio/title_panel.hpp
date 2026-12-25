@@ -1,4 +1,5 @@
 #pragma once
+#include "core/language.hpp"
 #include "core/title_style.hpp"
 #include <windows.h>
 #include <objidl.h>
@@ -17,26 +18,27 @@ class TitlePanel {
     void paint(Gdiplus::Graphics& g, const TitleStyle& style) {
         const auto state = g.Save();
         g.SetClip(bounds(), Gdiplus::CombineModeIntersect);
-        label(g, L"Показывать название", {1270, 267, 300, 34}, 20);
+        label(g, studio::ui::show_title(), {1270, 267, 300, 34}, 20);
         toggle(g, {1591, 268, 55, 30}, style.visible);
-        label(g, L"Шрифт", {1270, 309, 377, 27}, 19, muted());
+        label(g, studio::ui::font(), {1270, 309, 377, 27}, 19, muted());
         button(g, font_rect(), style.font + L"  …", false, 20);
-        button(g, bold_rect(), L"Жирный", style.bold, 17);
-        button(g, italic_rect(), L"Курсив", style.italic, 17);
-        button(g, underline_rect(), L"Подчерк.", style.underline, 17);
+        button(g, bold_rect(), studio::ui::bold(), style.bold, 17);
+        button(g, italic_rect(), studio::ui::italic(), style.italic, 17);
+        button(g, underline_rect(), studio::ui::underline(), style.underline, 17);
 
         shape(g, color_rect(), color(0x343a47), color(0x454c59));
         shape(g, {1281, 458, 24, 21}, color(style.color), color(0xa6adbb), 4);
         label(g, L"#" + hex_color(style.color), {1313, 448, 131, 41}, 19);
-        button(g, shadow_rect(), style.shadow ? L"✓  Тень" : L"Тень", style.shadow, 19);
+        button(g, shadow_rect(), style.shadow ? studio::ui::shadow_on() : studio::ui::shadow(), style.shadow,
+               19);
 
-        slider(g, 503, L"Размер", std::to_wstring(style.size),
+        slider(g, 503, studio::ui::size(), std::to_wstring(style.size),
                static_cast<float>(style.size - TitleStyle::min_size) /
                    (TitleStyle::max_size - TitleStyle::min_size));
-        slider(g, 577, L"По горизонтали", std::to_wstring(style.x) + L"%", style.x / 100.f);
-        slider(g, 651, L"По вертикали", std::to_wstring(style.y) + L"%", style.y / 100.f);
-        label(g, L"Перетащите название в предпросмотре.", {1270, 735, 377, 25}, 16, muted());
-        label(g, L"Положение задаёт центр надписи.", {1270, 761, 377, 25}, 16, muted());
+        slider(g, 577, studio::ui::horizontal(), std::to_wstring(style.x) + L"%", style.x / 100.f);
+        slider(g, 651, studio::ui::vertical(), std::to_wstring(style.y) + L"%", style.y / 100.f);
+        label(g, studio::ui::title_drag(), {1270, 735, 377, 25}, 16, muted());
+        label(g, studio::ui::title_position(), {1270, 761, 377, 25}, 16, muted());
         g.Restore(state);
     }
 
