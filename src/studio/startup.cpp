@@ -104,6 +104,12 @@ struct Peer {
 };
 } // namespace
 
+bool valid_package() {
+    const auto path = image_path(GetCurrentProcess());
+    const auto current = version(path, L"WidgetStudio.exe");
+    return current && *current && complete(path.parent_path(), *current);
+}
+
 EditorStartup::~EditorStartup() { ready(); }
 
 void EditorStartup::ready() {

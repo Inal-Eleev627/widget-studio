@@ -1,4 +1,6 @@
 #include "core/spaces.hpp"
+#include "core/desktop_folder.hpp"
+#include "platform/explorer_menu.hpp"
 #include "startup.hpp"
 #include "platform/app_icon.hpp"
 #include "platform/frame_pacer.hpp"
@@ -87,6 +89,7 @@ struct Model {
     }
     studio::Spaces spaces;
     studio::Spaces originals;
+    std::vector<std::wstring> removed;
     size_t selected = 0;
     int tab = 0;
     bool expanded = true, dirty = false;
@@ -119,6 +122,8 @@ struct Model {
             ++number;
         } while (name_exists(copy.name));
         copy.id = studio::new_space_id();
+        copy.desktop_folder.clear();
+        copy.originally_hidden = false;
         copy.x = copy.y = -1;
         append(std::move(copy));
         return true;
@@ -138,6 +143,8 @@ struct Model {
     bool remove() {
         if (spaces.empty())
             return false;
+        if (!current().desktop_folder.empty())
+            removed.push_back(current().id);
         spaces.erase(spaces.begin() + static_cast<std::ptrdiff_t>(selected));
         originals.erase(originals.begin() + static_cast<std::ptrdiff_t>(selected));
         selected = spaces.empty() ? 0 : std::min(selected, spaces.size() - 1);
@@ -150,7 +157,7 @@ struct Model {
         if (first == std::wstring::npos)
             return false;
         const auto name = value.substr(first, value.find_last_not_of(L" \t\r\n") - first + 1);
-        if (name.size() > 48 || name_exists(name, &current()) ||
+        if (name.size() > 255 || name_exists(name, &current()) ||
             std::any_of(name.begin(), name.end(), [](wchar_t c) { return c < L' '; }))
             return false;
         current().name = name;
@@ -158,6 +165,22 @@ struct Model {
         return true;
     }
     bool preserve_positions(const studio::Spaces& latest) {
+        // A separate Explorer command can create an applied space while drafts are open.
+        if (!dirty && !latest.empty() && !latest.front().desktop_folder.empty() &&
+            std::all_of(originals.begin(), originals.end(), [](const auto& s) { return s.id.empty(); })) {
+            originals = spaces = latest;
+            selected = 0;
+        }
+        for (const auto& added : latest) {
+            if (added.desktop_folder.empty() ||
+                std::find(removed.begin(), removed.end(), added.id) != removed.end() ||
+                std::any_of(spaces.begin(), spaces.end(), [&](const auto& s) { return s.id == added.id; }))
+                continue;
+            if (spaces.size() >= studio::max_spaces)
+                return false;
+            spaces.push_back(added);
+            originals.push_back(added);
+        }
         // Folder contents and position belong to the desktop, never to the draft.
         for (size_t i = 0; i < spaces.size(); ++i) {
             if (originals[i].id.empty())
@@ -166,6 +189,11 @@ struct Model {
                                             [&](const auto& saved) { return saved.id == spaces[i].id; });
             if (found == latest.end())
                 continue;
+            if (!found->desktop_folder.empty()) {
+                if (spaces[i].visible == originals[i].visible)
+                    spaces[i].visible = found->visible;
+                originals[i].visible = found->visible;
+            }
             spaces[i].x = originals[i].x = found->x;
             spaces[i].y = originals[i].y = found->y;
             spaces[i].items = originals[i].items = found->items;
@@ -900,15 +928,15 @@ struct Editor {
                 (168 + static_cast<float>(static_cast<int>(model.selected) - space_offset) * 76) * sy),
             static_cast<int>(164 * sx), static_cast<int>(37 * sy), window, reinterpret_cast<HMENU>(101),
             GetModuleHandleW(nullptr), nullptr);
-        SendMessageW(edit, EM_SETLIMITTEXT, 48, 0);
+        SendMessageW(edit, EM_SETLIMITTEXT, 255, 0);
         SendMessageW(edit, EM_SETSEL, 0, -1);
         SetFocus(edit);
     }
     void finish_rename() {
         if (!edit)
             return;
-        wchar_t value[64]{};
-        GetWindowTextW(edit, value, 64);
+        wchar_t value[256]{};
+        GetWindowTextW(edit, value, 256);
         HWND old = edit;
         edit = nullptr;
         if (!model.rename(value))
@@ -934,12 +962,21 @@ struct Editor {
             model.dirty = false;
             return;
         }
-        model.preserve_positions(studio::load_spaces());
+        studio::ConfigUpdate guard;
+        if (!guard) {
+            status = studio::ui::save_error();
+            return;
+        }
+        if (!model.preserve_positions(studio::load_spaces())) {
+            status = studio::ui::space_limit();
+            return;
+        }
         if (!studio::save_spaces(model.spaces)) {
             status = studio::ui::save_error();
             return;
         }
         model.originals = model.spaces;
+        model.removed.clear();
         watch_current();
         status = studio::launch_peer(true) ? studio::ui::saved() : studio::ui::startup_error();
         model.dirty = false;
@@ -1089,6 +1126,8 @@ struct Editor {
                 if (!isolated) {
                     if (!studio::ui::save_language(studio::ui::language_path(), english))
                         status = studio::ui::preference_error();
+                    if (!studio::install_explorer_menu())
+                        status = studio::ui::folder_menu_error();
                     if (auto peer = FindWindowW(studio::runtime_class, nullptr))
                         PostMessageW(peer, studio::ui::language_message, english, 0);
                 }
@@ -1168,8 +1207,9 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             e->tick();
         return 0;
     case studio::reload_message:
-        if (!e->isolated && e->model.preserve_positions(studio::load_spaces())) {
-
+        if (!e->isolated) {
+            if (!e->model.preserve_positions(studio::load_spaces()))
+                e->status = studio::ui::space_limit();
             e->watch_current();
             e->invalidate();
         }
@@ -1500,6 +1540,22 @@ bool numeric_tests(Editor& e) {
     return !e.model.dirty;
 }
 bool tests(Editor& e) {
+    {
+        Model drafts(studio::defaults());
+        drafts.rename(L"Pending");
+        studio::Space converted;
+        converted.desktop_folder = L"C:\\Desktop\\Games";
+        const studio::Spaces applied{converted};
+        if (!drafts.preserve_positions(applied) || drafts.current().name != L"Pending" ||
+            drafts.spaces.size() != 4 || drafts.phase(3) != Phase::Applied || !drafts.dirty)
+            return false;
+        drafts.selected = 3;
+        if (!drafts.duplicate() || !drafts.current().desktop_folder.empty())
+            return false;
+        drafts.selected = 3;
+        if (!drafts.remove() || !drafts.preserve_positions(applied) || drafts.spaces.size() != 4)
+            return false;
+    }
     if (!numeric_tests(e))
         return false;
     e.model = Model(studio::defaults());
@@ -1748,6 +1804,29 @@ bool tests(Editor& e) {
     e.action(Apply);
     return !e.model.dirty && e.model.phase(0) == Phase::Applied;
 }
+const wchar_t* convert_from_explorer(const std::filesystem::path& source) {
+    if (!studio::valid_package())
+        return studio::ui::package_error();
+    using studio::Conversion;
+    switch (studio::convert_folder(source, studio::desktop_paths(), studio::config_path())) {
+    case Conversion::Done:
+        if (const auto editor = FindWindowW(studio::studio_class, nullptr))
+            PostMessageW(editor, studio::reload_message, 0, 0);
+        return studio::launch_peer(true) ? nullptr : studio::ui::startup_error();
+    case Conversion::Collision:
+        return studio::ui::folder_collision();
+    case Conversion::Capacity:
+        return studio::ui::space_limit();
+    case Conversion::MoveFailed:
+        return studio::ui::folder_move_error();
+    case Conversion::LeftOnDesktop:
+        return studio::ui::folder_recovery();
+    case Conversion::SaveFailed:
+        return studio::ui::save_error();
+    default:
+        return studio::ui::folder_invalid();
+    }
+}
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
@@ -1774,6 +1853,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
     const bool snapshot = argc > 2 && std::wstring(argv[1]) == L"--snapshot";
     if (!test && !snapshot)
         studio::ui::use_language(studio::ui::load_language(studio::ui::language_path()));
+    const std::wstring option = argc > 1 ? argv[1] : L"";
+    if (option == L"--convert-folder" || option == L"--remove-folder-menu") {
+        const wchar_t* error = nullptr;
+        if (option == L"--convert-folder")
+            error = argc == 3 ? convert_from_explorer(argv[2]) : studio::ui::folder_invalid();
+        else if (!studio::remove_explorer_menu())
+            error = studio::ui::preference_error();
+        if (error)
+            MessageBoxW(nullptr, error, L"Widget Studio", MB_OK | MB_ICONERROR);
+        LocalFree(argv);
+        GdiplusShutdown(token);
+        return error ? 7 : 0;
+    }
     if (snapshot && std::wstring(argv[argc - 1]) == L"en")
         studio::ui::use_language(true);
     studio::EditorStartup startup;
@@ -1848,6 +1940,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
                     DestroyWindow(window);
                 } else {
                     startup.ready();
+                    if (option != L"--no-folder-menu" && !studio::install_explorer_menu())
+                        editor.status = studio::ui::folder_menu_error();
                     editor.watch_current();
                     ShowWindow(window, show);
                     UpdateWindow(window);

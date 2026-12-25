@@ -1,5 +1,7 @@
 add_executable(WidgetStudio WIN32 editor.cpp startup.cpp startup.hpp resize_cache.hpp title_panel.hpp shape_pad.hpp shape_presets_panel.hpp numeric_value.hpp)
 add_dependencies(WidgetStudio WidgetRuntime)
+target_sources(WidgetStudio PRIVATE ../platform/explorer_menu.cpp ../platform/explorer_menu.hpp)
+target_link_libraries(WidgetStudio PRIVATE advapi32)
 target_sources(WidgetStudio PRIVATE ../platform/frame_pacer.cpp ../platform/frame_pacer.hpp ../platform/frame_cadence.hpp)
 studio_target(WidgetStudio)
 studio_app_resources(WidgetStudio WidgetStudio.exe)

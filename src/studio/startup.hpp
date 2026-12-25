@@ -2,6 +2,7 @@
 #include <windows.h>
 
 namespace studio {
+bool valid_package();
 enum class Startup { Open, Handled, InvalidPackage, Blocked, RuntimeFailed };
 
 // Hold the startup lock until the new editor can receive activation messages.

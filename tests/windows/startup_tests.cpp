@@ -128,7 +128,7 @@ int check(const fs::path& editor, const fs::path& legacy) {
     if (WaitForSingleObject(oldRuntime.process.hProcess, 3000) != WAIT_OBJECT_0)
         return 5;
     Child replacement;
-    if (!replacement.start(editor, L"", studio::studio_class) || oldEditor.running() ||
+    if (!replacement.start(editor, L"--no-folder-menu", studio::studio_class) || oldEditor.running() ||
         FindWindowW(studio::runtime_class, nullptr))
         return 6;
     if (!launch_and_exit(editor) || !replacement.running() ||
@@ -142,7 +142,7 @@ int upgrade(const fs::path& editor, const fs::path& previous, const fs::path& le
     if ((with_editor && !oldEditor.start(previous / L"WidgetStudio.exe", L"editor", studio::studio_class)) ||
         !oldRuntime.start(legacy / L"WidgetRuntime.exe", L"runtime", studio::runtime_class))
         return 11;
-    if (!replacement.start(editor, L"", studio::studio_class) || oldRuntime.running() ||
+    if (!replacement.start(editor, L"--no-folder-menu", studio::studio_class) || oldRuntime.running() ||
         (with_editor && oldEditor.running()))
         return 12;
     HWND runtime = nullptr;

@@ -1,4 +1,5 @@
 #include "core/spaces.hpp"
+#include "core/desktop_folder.hpp"
 #include "platform/app_icon.hpp"
 #include "platform/frame_pacer.hpp"
 #include "core/shell_ops.hpp"
@@ -122,6 +123,7 @@ struct App {
     HWND desktop = nullptr;
     studio::Renderer renderer;
     studio::Spaces spaces;
+    studio::FolderVisibility folder_icons;
     std::vector<std::unique_ptr<Widget>> widgets;
     UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     bool tray = false;
@@ -453,6 +455,9 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
         leave();
 }
 void App::persist(const Widget& widget, const std::function<void(studio::Space&)>& change) {
+    studio::ConfigUpdate guard;
+    if (!guard)
+        return;
     studio::Spaces current = test ? spaces : studio::load_spaces();
     size_t position = widget.index;
     if (position >= current.size() || current[position].id != widget.space.id) {
@@ -1033,8 +1038,13 @@ void App::reload() {
             std::filesystem::exists(studio::config_path(), ec) ? studio::load_spaces() : studio::Spaces{};
     }
     renderer.reset_background();
+    const auto desktops = test ? studio::Desktops{} : studio::desktop_paths();
+    std::vector<std::filesystem::path> represented;
     for (size_t i = 0; i < spaces.size(); ++i) {
         if (!spaces[i].visible)
+            continue;
+        const auto& folder = spaces[i].desktop_folder;
+        if (!folder.empty() && (!desktops.contains(folder) || !studio::ensure_folder(spaces[i])))
             continue;
         auto widget = std::make_unique<Widget>(*this, spaces[i], i);
         if (!widget->create()) {
@@ -1046,8 +1056,11 @@ void App::reload() {
             reload();
             return;
         }
+        if (!folder.empty() && !spaces[i].originally_hidden)
+            represented.push_back(folder);
         widgets.push_back(std::move(widget));
     }
+    folder_icons.sync(represented);
 }
 void App::add_tray() {
     NOTIFYICONDATAW icon{sizeof(icon)};
@@ -1141,6 +1154,8 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
             }
             return 0;
         }
+        if (message == WM_ENDSESSION && wparam)
+            app->folder_icons.sync({});
         if (message == WM_CLOSE) {
             PostQuitMessage(0);
             return 0;

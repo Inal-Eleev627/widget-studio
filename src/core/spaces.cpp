@@ -13,7 +13,7 @@
 #include <limits>
 
 namespace studio {
-int desktop_icon_size() {
+static Microsoft::WRL::ComPtr<IFolderView2> desktop_view() {
     using Microsoft::WRL::ComPtr;
     ComPtr<IShellWindows> windows;
     ComPtr<IDispatch> dispatch;
@@ -25,18 +25,52 @@ int desktop_icon_size() {
     location.vt = VT_I4;
     location.lVal = CSIDL_DESKTOP;
     long handle = 0;
-    int size = 0;
-    FOLDERVIEWMODE mode{};
     if (SUCCEEDED(
             CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&windows))) &&
         windows->FindWindowSW(&location, &empty, SWC_DESKTOP, &handle, SWFO_NEEDDISPATCH, &dispatch) ==
             S_OK &&
         dispatch && SUCCEEDED(dispatch.As(&provider)) &&
         SUCCEEDED(provider->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&browser))) &&
-        SUCCEEDED(browser->QueryActiveShellView(&view)) && view && SUCCEEDED(view.As(&folder)) &&
-        SUCCEEDED(folder->GetViewModeAndIconSize(&mode, &size)) && size > 0)
+        SUCCEEDED(browser->QueryActiveShellView(&view)) && view && SUCCEEDED(view.As(&folder)))
+        return folder;
+    return {};
+}
+int desktop_icon_size() {
+    auto folder = desktop_view();
+    int size = 0;
+    FOLDERVIEWMODE mode{};
+    if (folder && SUCCEEDED(folder->GetViewModeAndIconSize(&mode, &size)) && size > 0)
         return size;
     return 48;
+}
+void locate_desktop_icon(Space& space) {
+    auto folder = desktop_view();
+    if (!folder)
+        return;
+    Microsoft::WRL::ComPtr<IShellView> view;
+    HWND window{};
+    if (FAILED(folder.As(&view)) || FAILED(view->GetWindow(&window)))
+        return;
+    int count = 0;
+    folder->ItemCount(SVGIO_ALLVIEW, &count);
+    for (int i = 0; i < count; ++i) {
+        PITEMID_CHILD item = nullptr;
+        if (FAILED(folder->Item(i, &item)) || !item)
+            continue;
+        wchar_t path[MAX_PATH]{};
+        POINT point{};
+        const bool found = SHGetPathFromIDListW(item, path) &&
+                           !_wcsicmp(path, space.desktop_folder.c_str()) &&
+                           SUCCEEDED(folder->GetItemPosition(item, &point));
+        CoTaskMemFree(item);
+        if (found && ClientToScreen(window, &point)) {
+            POINT spacing{};
+            folder->GetSpacing(&spacing);
+            space.x = point.x + spacing.x / 2;
+            space.y = point.y + spacing.y / 2;
+            break;
+        }
+    }
 }
 namespace {
 constexpr DWORD max_config_bytes = 1024 * 1024;
@@ -61,7 +95,9 @@ bool valid(const Spaces& spaces) {
         ids.push_back(space.id);
         if (space.icon_mode < IconMode::Desktop || space.icon_mode > IconMode::Adaptive)
             return false;
-        if (space.custom_rgb < -1 || space.custom_rgb > 0xffffff || !text_valid(space.name, 128) ||
+        if (!space.desktop_folder.empty() && !target_valid(space.desktop_folder.wstring()))
+            return false;
+        if (space.custom_rgb < -1 || space.custom_rgb > 0xffffff || !text_valid(space.name, 255) ||
             space.items.size() > max_items || space.size < 1 || space.expanded_size < 1 || space.tint < 0 ||
             space.tint > 4 || space.transparency < 0 || space.transparency > 100 || space.blur < 0 ||
             space.blur > 36 || space.duration < 300 || space.duration > 1600)
@@ -126,6 +162,8 @@ std::wstring new_space_id() {
 std::filesystem::path space_folder(const Space& space, const std::filesystem::path& config) {
     if (!config.is_absolute() || !valid_id(space.id))
         return {};
+    if (!space.desktop_folder.empty())
+        return space.desktop_folder;
     return config.parent_path() / L"Spaces" / space.id;
 }
 bool ensure_folder(const Space& space, const std::filesystem::path& config) {
@@ -133,7 +171,8 @@ bool ensure_folder(const Space& space, const std::filesystem::path& config) {
     if (folder.empty())
         return false;
     std::error_code ec;
-    std::filesystem::create_directories(folder, ec);
+    if (space.desktop_folder.empty())
+        std::filesystem::create_directories(folder, ec);
     return !ec && std::filesystem::is_directory(folder, ec);
 }
 bool managed_item(const Space& space, const Item& item, const std::filesystem::path& config) {
@@ -264,7 +303,9 @@ void restore_layout(Space& s, const std::filesystem::path& path, const std::wstr
     }
 }
 } // namespace
-Spaces load_spaces(const std::filesystem::path& input) {
+Spaces load_spaces(const std::filesystem::path& input, bool* loaded) {
+    if (loaded)
+        *loaded = false;
     try {
         if (input.empty())
             return defaults();
@@ -286,6 +327,8 @@ Spaces load_spaces(const std::filesystem::path& input) {
                 icons <= static_cast<int>(IconMode::Adaptive))
                 space.icon_mode = static_cast<IconMode>(icons);
             space.name = read(path, group, L"name");
+            space.desktop_folder = read(path, group, L"desktopFolder");
+            space.originally_hidden = read(path, group, L"originallyHidden") == L"1";
             number(path, group, L"waterRGB", space.custom_rgb);
             if (!number(path, group, L"expandedSize", space.expanded_size)) {
                 int previous = 144;
@@ -328,6 +371,8 @@ Spaces load_spaces(const std::filesystem::path& input) {
             refresh_folder(spaces[i], path);
             restore_layout(spaces[i], path, section(i));
         }
+        if (loaded)
+            *loaded = true;
         return spaces;
     } catch (const std::filesystem::filesystem_error&) {
         return defaults();
@@ -382,6 +427,9 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
                  write_number(temporary, group, L"visible", s.visible) &&
                  write_number(temporary, group, L"items", static_cast<int>(links.size()));
             int placed = 0;
+            if (!s.desktop_folder.empty())
+                ok = ok && write_text(temporary, group, L"desktopFolder", s.desktop_folder.wstring()) &&
+                     write_number(temporary, group, L"originallyHidden", s.originally_hidden);
             for (size_t j = 0; ok && j < s.items.size(); ++j) {
                 const auto& item = s.items[j];
                 const auto& p = item.placement;

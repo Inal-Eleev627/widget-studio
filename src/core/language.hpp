@@ -102,6 +102,17 @@ inline constexpr Text test_status{L"Тест: изменения провере�
 inline constexpr Text save_error{L"Не удалось сохранить настройки", L"Could not save settings"};
 inline constexpr Text saved{L"Сохранено. Виджеты обновлены", L"Saved. Widgets updated"};
 inline constexpr Text startup_error{L"Не удалось запустить виджеты", L"Could not start widgets"};
+inline constexpr Text folder_menu_error{L"Не удалось добавить команду в меню Проводника",
+                                        L"Could not add the File Explorer command"};
+inline constexpr Text folder_invalid{L"Выберите обычную папку с доступом на чтение и запись.",
+                                     L"Choose a regular folder with read and write access."};
+inline constexpr Text folder_collision{
+    L"На рабочем столе уже есть объект с таким именем. Переименуйте папку и повторите попытку.",
+    L"An item with that name already exists on the desktop. Rename the folder and try again."};
+inline constexpr Text folder_move_error{L"Не удалось переместить папку на рабочий стол.",
+                                         L"Could not move the folder to the desktop."};
+inline constexpr Text folder_recovery{L"Пространство не сохранено. Папка осталась на рабочем столе.",
+                                       L"The space could not be saved. The folder is on the desktop."};
 inline constexpr Text package_error{
     L"Распакуйте архив целиком в новую папку. Проверьте, что WidgetStudio.exe и WidgetRuntime.exe одной версии.",
     L"Extract the complete archive to a new folder. Check that WidgetStudio.exe and WidgetRuntime.exe have the same version."};
@@ -144,10 +155,13 @@ inline constexpr Text hexagon{L"Шестиугольник", L"Hexagon"};
 inline constexpr Text preference_error{L"Не удалось сохранить выбор языка",
                                        L"Could not save language preference"};
 inline constexpr Text help_body{
+    L"Чтобы создать каплю из папки, щёлкните папку правой кнопкой и выберите преобразование в пространство. "
+    L"В Windows 11 откройте «Показать дополнительные параметры».\n\n"
     L"Щёлкните по числу, чтобы ввести значение. Enter подтверждает ввод, Esc отменяет.\n\nНаведите курсор на "
     L"каплю и прокрутите колесо, чтобы увидеть остальные файлы.\nЗа пузырёк сверху можно переместить "
     L"свёрнутую каплю.\n\nF2 — переименовать\nCtrl+D — дублировать\nDelete — удалить\nShift+F10 — меню "
     L"пространства\nCtrl+S — применить изменения",
+    L"Right-click a folder in Explorer to convert it to a space. On Windows 11, choose Show more options.\n\n"
     L"Click a number to enter a value. Press Enter to confirm or Esc to cancel.\n\nHover over the drop and "
     L"use the mouse wheel to see more files.\nDrag the bubble at the top to move a collapsed drop.\n\nF2 — "
     L"Rename\nCtrl+D — Duplicate\nDelete — Remove\nShift+F10 — Space menu\nCtrl+S — Apply changes"};

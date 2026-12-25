@@ -39,6 +39,8 @@ struct Space {
     bool ripple = true;
     bool visible = true;
     std::wstring id = new_space_id();
+    std::filesystem::path desktop_folder;
+    bool originally_hidden = false;
     bool operator==(const Space&) const = default;
 };
 bool same_item(const Item& a, const Item& b);
@@ -53,7 +55,7 @@ bool ensure_folder(const Space& space, const std::filesystem::path& config = con
 bool managed_item(const Space& space, const Item& item, const std::filesystem::path& config = config_path());
 bool refresh_folder(Space& space, const std::filesystem::path& config = config_path());
 std::wstring display_name(const std::filesystem::path& path);
-Spaces load_spaces(const std::filesystem::path& path = config_path());
+Spaces load_spaces(const std::filesystem::path& path = config_path(), bool* loaded = nullptr);
 bool save_spaces(const Spaces& spaces, const std::filesystem::path& path = config_path());
 bool add_file(Space& space, const std::wstring& path);
 bool open_item(const Item& item);

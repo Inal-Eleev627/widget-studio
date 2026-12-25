@@ -1,4 +1,18 @@
-Widget Studio 0.4.2  /  Windows x64
+Widget Studio 0.5.0  /  Windows x64
+
+Turn a folder into a drop
+
+Run WidgetStudio.exe once. Right-click a desktop folder and select Convert
+to space in the classic menu. On Windows 11 use Show more options or Shift+F10.
+For other folders the command first moves the folder to the desktop.
+If the name is taken, the source stays in place. The drop appears immediately
+with default settings.
+
+Files stay in the desktop folder. While the drop is visible, the folder has
+the Hidden attribute. Explorer can still show it if Hidden items is enabled.
+Disable the drop and click Apply, or use Exit widgets in the tray, to restore
+the folder icon. After a crash, start the widgets and exit them normally.
+Before removing the app, run WidgetStudio.exe --remove-folder-menu.
 
 Getting started
 
