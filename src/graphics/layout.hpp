@@ -1,0 +1,10 @@
+#pragma once
+#include "drop_renderer.hpp"
+
+namespace studio::water {
+struct Slot {
+    float x, y, scale;
+};
+Slot slot(int count, int index);
+float spread(float progress);
+}

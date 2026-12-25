@@ -1,0 +1,50 @@
+#include "layout.hpp"
+#include "contour.hpp"
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace studio::water {
+float spread(float t) {
+    const float u = std::min(t / .78f, 1.f);
+    return u*u*(3-2*u) + .022f * std::sin(t*3.141593f) * std::sin(8.7f*t);
+}
+
+Slot slot(int count, int index) {
+    // Positions in the coordinate system of the original 800-unit drawing.
+    constexpr float xs[]{214.5f,400.5f,600.5f,212.5f,405.f,597.5f,213.f,405.f,601.f};
+    constexpr float ys[]{251.5f,251.f,251.5f,404.5f,409.5f,406.5f,566.f,566.5f,566.f};
+    if(count==9) return {xs[index],ys[index],1};
+    const int cols=static_cast<int>(std::ceil(std::sqrt(static_cast<float>(count))));
+    const int rows=(count+cols-1)/cols, row=index/cols;
+    const int cells=std::min(cols,count-row*cols);
+    const float scale=std::min(1.0f,2.7f/cols);
+    return {400+((index%cols)-(cells-1)*.5f)*180*scale,
+            409+(row-(rows-1)*.5f)*152*scale,scale};
+}
+}
+
+namespace studio {
+bool inside(const Frame& f, POINT p) {
+    if(f.side<=0) return false;
+    const float x=p.x*800.f/f.side-400,y=p.y*800.f/f.side-400;
+    float angle=std::atan2(y,x)*(64.f/std::numbers::pi_v<float>)+128;
+    int lo=static_cast<int>(angle);
+    auto radius=[&](int i) {
+        return std::lerp(water::rest[i%128],water::open[i%128],water::spread(f.progress));
+    };
+    const float r=std::lerp(radius(lo),radius(lo+1),angle-lo);
+    return x*x+y*y<=r*r;
+}
+
+int item_at(const Space& s, const Frame& f, POINT p) {
+    if(f.progress<.99f || !inside(f,p)) return -1;
+    const int n=static_cast<int>(s.items.size());
+    for(int i=0;i<n;++i) {
+        const auto [x,y,k]=water::slot(n,i);
+        const float dx=p.x*800.f/f.side-x,dy=p.y*800.f/f.side-y;
+        if(std::abs(dx)<80*k && dy>=-54*k && dy<=85*k) return i;
+    }
+    return -1;
+}
+}

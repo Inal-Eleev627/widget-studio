@@ -17,6 +17,12 @@ add_library(studio_drop STATIC src/widgets/drop/motion.cpp)
 target_include_directories(studio_drop PUBLIC src)
 studio_target(studio_drop)
 
+if(WIN32)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_subdirectory(src/core)
+    add_subdirectory(src/graphics)
+endif()
+
 if(BUILD_TESTING)
     add_executable(drop_motion_tests tests/drop_motion_tests.cpp)
     target_link_libraries(drop_motion_tests PRIVATE studio_drop)

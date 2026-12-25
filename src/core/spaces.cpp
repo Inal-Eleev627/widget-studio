@@ -1,0 +1,190 @@
+#include "spaces.hpp"
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <climits>
+#include <cwchar>
+#include <limits>
+
+namespace studio {
+namespace {
+constexpr DWORD max_config_bytes = 1024 * 1024;
+bool text_valid(const std::wstring& value, std::size_t limit) {
+    return !value.empty() && value.size() <= limit && std::none_of(value.begin(), value.end(), [](wchar_t c) { return c < L' '; });
+}
+bool target_valid(const std::wstring& path) {
+    return text_valid(path, 32700) && std::filesystem::path(path).is_absolute();
+}
+bool valid(const Spaces& spaces) {
+    if (spaces.empty() || spaces.size() > max_spaces) return false;
+    for (const auto& space : spaces) {
+        if (!text_valid(space.name, 128) || space.items.size() > max_items || space.size < 80 || space.size > 220 ||
+            space.tint < 0 || space.tint > 4 || space.transparency < 0 || space.transparency > 100 ||
+            space.blur < 0 || space.blur > 36 || space.duration < 300 || space.duration > 1600) return false;
+        for (const auto& item : space.items) {
+            if (!text_valid(item.name, 260)) return false;
+            if (item.sample >= 0) {
+                if (item.sample > 8 || !item.path.empty()) return false;
+            } else if (item.sample != -1 || !target_valid(item.path)) return false;
+        }
+    }
+    return true;
+}
+std::wstring section(std::size_t index) { return L"space." + std::to_wstring(index); }
+std::wstring read(const std::filesystem::path& path, const std::wstring& group, const wchar_t* key) {
+    std::array<wchar_t, 32768> buffer{};
+    const DWORD length = GetPrivateProfileStringW(group.c_str(), key, L"", buffer.data(), static_cast<DWORD>(buffer.size()), path.c_str());
+    if (length >= buffer.size() - 1) return {};
+    return std::wstring(buffer.data(), length);
+}
+bool number(const std::filesystem::path& path, const std::wstring& group, const wchar_t* key, int& result) {
+    const auto value = read(path, group, key);
+    if (value.empty()) return false;
+    wchar_t* end = nullptr;
+    errno = 0;
+    const auto parsed = std::wcstol(value.c_str(), &end, 10);
+    if (errno == ERANGE || end != value.c_str() + value.size() || parsed < INT_MIN || parsed > INT_MAX) return false;
+    result = static_cast<int>(parsed);
+    return true;
+}
+bool write(const std::filesystem::path& path, const std::wstring& group, const wchar_t* key, const std::wstring& value) {
+    return WritePrivateProfileStringW(group.c_str(), key, value.c_str(), path.c_str()) != FALSE;
+}
+bool write_number(const std::filesystem::path& path, const std::wstring& group, const wchar_t* key, int value) {
+    return write(path, group, key, std::to_wstring(value));
+}
+bool write_text(const std::filesystem::path& path, const std::wstring& group, const wchar_t* key, const std::wstring& value) {
+    return write(path, group, key, L"\"" + value + L"\"");
+}
+}
+Spaces defaults() {
+    Spaces spaces(3);
+    spaces[1].name = L"Личное"; spaces[1].tint = 2;
+    spaces[2].name = L"Проекты"; spaces[2].tint = 3;
+    const std::array names{ L"Figma", L"Бриф", L"Горы.jpg", L"Blender", L"Дом.png", L"Смета", L"Photoshop", L"Эскиз.pdf", L"Море.mp4" };
+    for (std::size_t i = 0; i < names.size(); ++i) spaces[0].items.push_back({names[i], {}, static_cast<int>(i)});
+    return spaces;
+}
+std::filesystem::path config_path() {
+    PWSTR local = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &local))) return {};
+    const auto result = std::filesystem::path(local) / L"WidgetStudio" / L"spaces.ini";
+    CoTaskMemFree(local);
+    return result;
+}
+Spaces load_spaces(const std::filesystem::path& input) {
+    try {
+        if (input.empty()) return defaults();
+        const auto path = std::filesystem::absolute(input);
+        std::error_code error;
+        const auto bytes = std::filesystem::file_size(path, error);
+        if (error || bytes > max_config_bytes) return defaults();
+        int version = 0, count = 0;
+        if (!number(path, L"WidgetStudio", L"version", version) || version != 1 ||
+            !number(path, L"WidgetStudio", L"count", count) || count < 1 || count > max_spaces) return defaults();
+        Spaces spaces;
+        for (int i = 0; i < count; ++i) {
+            Space space;
+            const auto group = section(static_cast<std::size_t>(i));
+            space.name = read(path, group, L"name");
+            int items = 0, ripple = 0, visible = 0;
+            if (!number(path, group, L"x", space.x) || !number(path, group, L"y", space.y) ||
+                !number(path, group, L"size", space.size) || !number(path, group, L"tint", space.tint) ||
+                !number(path, group, L"transparency", space.transparency) || !number(path, group, L"blur", space.blur) ||
+                !number(path, group, L"duration", space.duration) || !number(path, group, L"ripple", ripple) ||
+                !number(path, group, L"visible", visible) || !number(path, group, L"items", items) ||
+                items < 0 || items > max_items || ripple < 0 || ripple > 1 || visible < 0 || visible > 1) return defaults();
+            space.ripple = ripple != 0; space.visible = visible != 0;
+            for (int j = 0; j < items; ++j) {
+                const auto item_group = group + L".item." + std::to_wstring(j);
+                Item item{read(path, item_group, L"name"), read(path, item_group, L"path"), -1};
+                if (!number(path, item_group, L"sample", item.sample)) return defaults();
+                space.items.push_back(std::move(item));
+            }
+            spaces.push_back(std::move(space));
+        }
+        return valid(spaces) ? spaces : defaults();
+    } catch (const std::filesystem::filesystem_error&) { return defaults(); }
+}
+bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
+    if (input.empty() || !valid(spaces)) return false;
+    std::filesystem::path temporary;
+    try {
+        const auto path = std::filesystem::absolute(input);
+        std::filesystem::create_directories(path.parent_path());
+        std::array<wchar_t, MAX_PATH> filename{};
+        if (!GetTempFileNameW(path.parent_path().c_str(), L"wst", 0, filename.data())) return false;
+        temporary = filename.data();
+        HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) { DeleteFileW(temporary.c_str()); return false; }
+        const WORD bom = 0xfeff;
+        DWORD written = 0;
+        bool ok = WriteFile(file, &bom, sizeof(bom), &written, nullptr) && written == sizeof(bom);
+        CloseHandle(file);
+        ok = ok && write_number(temporary, L"WidgetStudio", L"version", 1) && write_number(temporary, L"WidgetStudio", L"count", static_cast<int>(spaces.size()));
+        for (std::size_t i = 0; ok && i < spaces.size(); ++i) {
+            const auto& s = spaces[i]; const auto group = section(i);
+            ok = write_text(temporary, group, L"name", s.name) && write_number(temporary, group, L"x", s.x) && write_number(temporary, group, L"y", s.y) &&
+                write_number(temporary, group, L"size", s.size) && write_number(temporary, group, L"tint", s.tint) && write_number(temporary, group, L"transparency", s.transparency) &&
+                write_number(temporary, group, L"blur", s.blur) && write_number(temporary, group, L"duration", s.duration) && write_number(temporary, group, L"ripple", s.ripple) &&
+                write_number(temporary, group, L"visible", s.visible) && write_number(temporary, group, L"items", static_cast<int>(s.items.size()));
+            for (std::size_t j = 0; ok && j < s.items.size(); ++j) {
+                const auto item_group = group + L".item." + std::to_wstring(j); const auto& item = s.items[j];
+                ok = write_text(temporary, item_group, L"name", item.name) && write_text(temporary, item_group, L"path", item.path) && write_number(temporary, item_group, L"sample", item.sample);
+            }
+        }
+        // Profile cache flush returns zero even on success; verify the file handle below.
+        WritePrivateProfileStringW(nullptr, nullptr, nullptr, temporary.c_str());
+        file = CreateFileW(temporary.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) ok = false;
+        else { LARGE_INTEGER bytes{}; ok = FlushFileBuffers(file) && ok; ok = GetFileSizeEx(file, &bytes) && bytes.QuadPart <= max_config_bytes && ok; CloseHandle(file); }
+        if (ok) ok = MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+        if (!ok) DeleteFileW(temporary.c_str());
+        return ok;
+    } catch (const std::filesystem::filesystem_error&) {
+        if (!temporary.empty()) DeleteFileW(temporary.c_str());
+        return false;
+    }
+}
+bool add_file(Space& space, const std::wstring& input) {
+    if (!target_valid(input)) return false;
+    std::error_code error;
+    const auto path = std::filesystem::path(input).lexically_normal();
+    if (!std::filesystem::exists(path, error) || error) return false;
+    const auto normalized = path.wstring();
+    for (const auto& item : space.items) if (!item.path.empty() && _wcsicmp(item.path.c_str(), normalized.c_str()) == 0) return false;
+    const auto real_count = std::count_if(space.items.begin(), space.items.end(), [](const Item& item) { return item.sample < 0; });
+    if (real_count >= max_items) return false;
+    auto name = path.filename().wstring();
+    if (name.empty()) name = normalized;
+    if (!text_valid(name, 260)) return false;
+    std::erase_if(space.items, [](const Item& item) { return item.sample >= 0; });
+    space.items.push_back({std::move(name), normalized, -1});
+    return true;
+}
+bool open_item(const Item& item) {
+    if (item.sample != -1 || !target_valid(item.path)) return false;
+    std::error_code error;
+    if (!std::filesystem::exists(item.path, error) || error) return false;
+    SHELLEXECUTEINFOW info{sizeof(info)};
+    info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_ASYNCOK;
+    info.lpVerb = L"open"; info.lpFile = item.path.c_str(); info.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&info) != FALSE;
+}
+bool launch_peer(bool runtime) {
+    if (const HWND window = FindWindowW(runtime ? runtime_class : studio_class, nullptr))
+        return PostMessageW(window, runtime ? reload_message : raise_message, 0, 0) != FALSE;
+    std::array<wchar_t, 32768> module{};
+    const DWORD length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+    if (!length || length >= module.size()) return false;
+    const auto path = std::filesystem::path(module.data()).parent_path() / (runtime ? L"WidgetRuntime.exe" : L"WidgetStudio.exe");
+    std::wstring command = L"\"" + path.wstring() + L"\"";
+    STARTUPINFOW startup{sizeof(startup)}; PROCESS_INFORMATION process{};
+    if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, path.parent_path().c_str(), &startup, &process)) return false;
+    CloseHandle(process.hThread); CloseHandle(process.hProcess);
+    return true;
+}
+}
