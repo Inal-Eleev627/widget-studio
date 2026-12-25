@@ -1,0 +1,23 @@
+cmake_host_system_information(RESULT kits_root QUERY WINDOWS_REGISTRY
+    "HKLM/SOFTWARE/Microsoft/Windows Kits/Installed Roots" VALUE "KitsRoot10")
+find_program(FXC_EXECUTABLE NAMES fxc.exe
+    HINTS "${kits_root}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64"
+          "$ENV{WindowsSdkVerBinPath}/x64"
+    REQUIRED)
+
+set(shader "${CMAKE_CURRENT_BINARY_DIR}/coverage_ps.h")
+add_custom_command(
+    OUTPUT "${shader}"
+    COMMAND "${FXC_EXECUTABLE}" /nologo /WX /O3 /T ps_5_0 /E main
+            /Fh "${shader}" /Vn kCoveragePS "${CMAKE_CURRENT_SOURCE_DIR}/coverage.hlsl"
+    DEPENDS coverage.hlsl
+    VERBATIM
+)
+
+add_executable(windows_graphics_smoke graphics_smoke.cpp "${shader}")
+studio_target(windows_graphics_smoke)
+target_compile_definitions(windows_graphics_smoke PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_include_directories(windows_graphics_smoke PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(windows_graphics_smoke PRIVATE d3d11 dxgi d2d1 dwrite dcomp)
+add_test(NAME windows.graphics COMMAND windows_graphics_smoke)
+set_tests_properties(windows.graphics PROPERTIES TIMEOUT 20)

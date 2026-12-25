@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.24)
+project(WidgetStudio VERSION 0.1.0 LANGUAGES CXX)
+
+include(CTest)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+function(studio_target target)
+    target_compile_features(${target} PUBLIC cxx_std_20)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /utf-8 /permissive- /W4 /WX)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+add_library(studio_drop STATIC src/widgets/drop/motion.cpp)
+target_include_directories(studio_drop PUBLIC src)
+studio_target(studio_drop)
+
+if(BUILD_TESTING)
+    add_executable(drop_motion_tests tests/drop_motion_tests.cpp)
+    target_link_libraries(drop_motion_tests PRIVATE studio_drop)
+    studio_target(drop_motion_tests)
+    add_test(NAME drop.motion COMMAND drop_motion_tests)
+    if(WIN32)
+        add_subdirectory(tests/windows)
+    endif()
+endif()

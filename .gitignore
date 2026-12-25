@@ -1,0 +1,24 @@
+# Локальные сборки и промежуточные файлы
+/out/
+/build/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/Testing/
+*.obj
+*.pch
+*.pdb
+*.ilk
+*.exe
+*.cso
+*.log
+
+# Параметры на конкретном компьютере
+.vs/
+.idea/
+*.user
+*.suo
+CMakeUserPresets.json
+/work/
+/.work/
+/captures/
