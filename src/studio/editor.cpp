@@ -1,9 +1,11 @@
 #include "core/spaces.hpp"
+#include "core/folder_drop.hpp"
 #include "graphics/drop_renderer.hpp"
 #include "widgets/drop/motion.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <objidl.h>
+#include <ole2.h>
 #include <gdiplus.h>
 #include <commdlg.h>
 #include <shellapi.h>
@@ -27,7 +29,9 @@ struct Hit {
 enum Action {
     Add = 1,
     Rename,
+    Duplicate,
     Remove,
+    OpenFolder,
     Apply,
     Settings,
     Closed,
@@ -55,6 +59,36 @@ struct Model {
     bool expanded = true, dirty = false;
     explicit Model(studio::Spaces value) : spaces(std::move(value)), originals(spaces) {}
     studio::Space& current() { return spaces.at(selected); }
+    bool name_exists(const std::wstring& name, const studio::Space* except = nullptr) const {
+        return std::any_of(spaces.begin(), spaces.end(), [&](const auto& space) {
+            return &space != except && !_wcsicmp(space.name.c_str(), name.c_str());
+        });
+    }
+    void append(studio::Space space) {
+        spaces.push_back(std::move(space));
+        originals.emplace_back();
+        originals.back().name.clear();
+        originals.back().id.clear();
+        selected = spaces.size() - 1;
+        selected_file = -1;
+        dirty = true;
+    }
+    bool duplicate() {
+        if (spaces.size() >= studio::max_spaces)
+            return false;
+        auto copy = current();
+        const auto stem = copy.name;
+        size_t number = 1;
+        do {
+            const auto suffix = number == 1 ? L" — копия" : L" — копия " + std::to_wstring(number);
+            copy.name = stem.substr(0, 48 - suffix.size()) + suffix;
+            ++number;
+        } while (name_exists(copy.name));
+        copy.id = studio::new_space_id();
+        copy.x = copy.y = -1;
+        append(std::move(copy));
+        return true;
+    }
     bool add() {
         if (spaces.size() >= studio::max_spaces)
             return false;
@@ -62,29 +96,28 @@ struct Model {
         size_t suffix = spaces.size() + 1;
         do {
             s.name = L"Пространство " + std::to_wstring(suffix++);
-        } while (std::any_of(spaces.begin(), spaces.end(),
-                             [&](const auto& existing) { return existing.name == s.name; }));
-        spaces.push_back(s);
-        originals.emplace_back();
-        originals.back().name.clear();
-        selected = spaces.size() - 1;
-        dirty = true;
+        } while (name_exists(s.name));
+        s.id = studio::new_space_id();
+        append(std::move(s));
         return true;
     }
     bool remove() {
-        if (spaces.size() <= 1)
+        if (spaces.empty())
             return false;
         spaces.erase(spaces.begin() + static_cast<std::ptrdiff_t>(selected));
         originals.erase(originals.begin() + static_cast<std::ptrdiff_t>(selected));
-        selected = std::min(selected, spaces.size() - 1);
+        selected = spaces.empty() ? 0 : std::min(selected, spaces.size() - 1);
         selected_file = -1;
         dirty = true;
         return true;
     }
-    bool rename(const std::wstring& name) {
-        if (name.empty() || name.size() > 48 || std::any_of(spaces.begin(), spaces.end(), [&](const auto& s) {
-                return &s != &current() && s.name == name;
-            }))
+    bool rename(const std::wstring& value) {
+        const auto first = value.find_first_not_of(L" \t\r\n");
+        if (first == std::wstring::npos)
+            return false;
+        const auto name = value.substr(first, value.find_last_not_of(L" \t\r\n") - first + 1);
+        if (name.size() > 48 || name_exists(name, &current()) ||
+            std::any_of(name.begin(), name.end(), [](wchar_t c) { return c < L' '; }))
             return false;
         current().name = name;
         dirty = true;
@@ -99,8 +132,9 @@ struct Model {
             });
         };
         for (size_t i = 0; i < spaces.size(); ++i) {
-            const auto old = std::find_if(latest.begin(), latest.end(),
-                                          [&](const auto& s) { return s.name == originals[i].name; });
+            const auto old = std::find_if(latest.begin(), latest.end(), [&](const auto& s) {
+                return !originals[i].id.empty() && s.id == originals[i].id;
+            });
             if (old != latest.end()) {
                 merged[i].x = old->x;
                 merged[i].y = old->y;
@@ -117,7 +151,9 @@ struct Model {
                 base_snapshot[i].items = old->items;
             }
         }
-        spaces = std::move(merged);
+        // Preserve Space addresses while OLE holds the destination during before_drop.
+        for (size_t i = 0; i < spaces.size(); ++i)
+            spaces[i] = std::move(merged[i]);
         originals = std::move(base_snapshot);
         return true;
     }
@@ -133,9 +169,15 @@ struct Editor {
     int space_offset = 0, file_offset = 0;
     std::wstring status;
     bool isolated = false;
+    studio::FolderDrop folder_drop;
+    studio::FolderWatch folder_watch;
     studio::drop::Motion preview;
     ULONGLONG last_tick = 0;
     void tick() {
+        if (model.spaces.empty()) {
+            KillTimer(window, 1);
+            return;
+        }
         const auto now = GetTickCount64();
         const double elapsed = static_cast<double>(now - last_tick) / 1000.;
         last_tick = now;
@@ -314,12 +356,15 @@ struct Editor {
         }
         const float add_y = 166 + static_cast<float>(std::min<size_t>(model.spaces.size(), 8)) * 76;
         button(g, {28, add_y, 274, 56}, L"＋  Добавить виджет", Add);
-        text(g, L"Переименовать", {30, add_y + 67, 174, 34}, 16, muted);
-        hit({25, add_y + 65, 182, 38}, Rename);
-        text(g, L"Удалить", {209, add_y + 67, 91, 34}, 16, muted, false, StringAlignmentFar);
-        hit({209, add_y + 65, 98, 38}, Remove);
         text(g, L"⚙  Настройки", {36, 860, 260, 55}, 21);
         hit({25, 860, 280, 55}, Settings);
+        if (model.spaces.empty()) {
+            text(g, L"Пространств пока нет", {355, 370, 850, 64}, 32, ink, true, StringAlignmentCenter);
+            button(g, {640, 465, 280, 56}, L"Создать каплю", Add, true);
+            text(g, status, {1250, 785, 408, 45}, 16, muted);
+            button(g, {1270, 845, 377, 56}, L"Применить", Apply, true);
+            return;
+        }
         draw_preview(g);
         text(g, L"Капля", {1268, 67, 360, 51}, 32, ink, true);
         const wchar_t* tabs[]{L"Вид", L"Файлы", L"Движение"};
@@ -363,7 +408,7 @@ struct Editor {
             hit({1580, 690, 74, 50}, Ripple);
         } else if (model.tab == 1) {
             text(g, L"Файлы пространства", {1270, 199, 377, 35}, 23, ink, true);
-            text(g, L"Перетащите файлы в окно", {1270, 239, 377, 32}, 17, muted);
+            text(g, L"Перенос в каплю · Ctrl для копирования", {1270, 239, 377, 32}, 16, muted);
             for (size_t i = static_cast<size_t>(file_offset);
                  i < s.items.size() && i < static_cast<size_t>(file_offset + 10); ++i) {
                 const float y = 286 + static_cast<float>(static_cast<int>(i) - file_offset) * 43;
@@ -372,9 +417,13 @@ struct Editor {
                 text(g, s.items[i].name, {1282, y, 350, 40}, 18);
                 hit({1270, y, 377, 40}, File + static_cast<int>(i));
             }
-            button(g, {1270, 746, 227, 48}, L"＋ Добавить файлы", AddFile);
-            button(g, {1507, 746, 140, 48}, L"Удалить", RemoveFile);
-            text(g, L"Образцы без пути — только демо", {1270, 800, 377, 27}, 14, muted);
+            button(g, {1270, 746, 227, 48}, L"＋ Добавить ссылку", AddFile);
+            const bool disk_item = model.selected_file >= 0 &&
+                                   static_cast<size_t>(model.selected_file) < s.items.size() &&
+                                   studio::managed_item(s, s.items[static_cast<size_t>(model.selected_file)]);
+            button(g, {1507, 746, 140, 48}, disk_item ? L"Проводник" : L"Убрать", RemoveFile);
+            text(g, L"Открыть папку пространства", {1270, 798, 377, 27}, 16, blue);
+            hit({1270, 796, 377, 31}, OpenFolder);
         } else {
             text(g, L"Движение воды", {1270, 199, 377, 35}, 23, ink, true);
             slider(g, 270, L"Длительность", std::to_wstring(s.duration) + L" мс", Duration,
@@ -384,7 +433,7 @@ struct Editor {
             text(g, L"В покое анимация не расходует CPU.", {1270, 451, 377, 35}, 17, muted);
         }
         if (!status.empty())
-            text(g, status, {1270, 805, 377, 34}, 15, muted);
+            text(g, status, {1270, 825, 377, 20}, 13, muted);
         button(g, {1270, 845, 377, 56}, L"Применить", Apply, true);
     }
     int action_at(float x, float y) const {
@@ -394,6 +443,8 @@ struct Editor {
         return 0;
     }
     void set_slider(int id, float x) {
+        if (model.spaces.empty())
+            return;
         const float t = std::clamp((x - 1274) / 370, 0.f, 1.f);
         auto& s = model.current();
         if (id == Size)
@@ -405,7 +456,173 @@ struct Editor {
         if (id == Duration)
             s.duration = 300 + static_cast<int>(std::lround(t * 1300));
         model.dirty = true;
+        status.clear();
         invalidate();
+    }
+    void ensure_selected_visible() {
+        const int selected = static_cast<int>(model.selected);
+        if (selected < space_offset)
+            space_offset = selected;
+        else if (selected >= space_offset + 8)
+            space_offset = selected - 7;
+        space_offset = std::clamp(space_offset, 0, std::max(0, static_cast<int>(model.spaces.size()) - 8));
+    }
+    void watch_current() {
+        if (model.spaces.empty()) {
+            folder_watch.reset();
+            return;
+        }
+        if (!isolated && window)
+            folder_watch.watch(window, model.current());
+    }
+    void select_space(size_t index) {
+        if (index >= model.spaces.size())
+            return;
+        model.selected = index;
+        model.selected_file = -1;
+        file_offset = 0;
+        status.clear();
+        ensure_selected_visible();
+        watch_current();
+        invalidate();
+    }
+    int space_at(float x, float y) const {
+        if (x < 12 || x > 318 || y < 155)
+            return -1;
+        const int visible = static_cast<int>((y - 155) / 76);
+        if (visible >= 8 || y >= 155 + static_cast<float>(visible) * 76 + 70)
+            return -1;
+        const int index = space_offset + visible;
+        return index < static_cast<int>(model.spaces.size()) ? index : -1;
+    }
+    void context_menu(POINT point) {
+        if (model.spaces.empty())
+            return;
+        finish_rename();
+        SetFocus(window);
+        const bool keyboard = point.x == -1 && point.y == -1;
+        if (keyboard) {
+            ensure_selected_visible();
+            invalidate();
+            point = {
+                static_cast<LONG>(110 * sx),
+                static_cast<LONG>(
+                    (190 + static_cast<float>(static_cast<int>(model.selected) - space_offset) * 76) * sy)};
+            ClientToScreen(window, &point);
+        } else {
+            POINT client = point;
+            ScreenToClient(window, &client);
+            const int index = space_at(static_cast<float>(client.x) / sx, static_cast<float>(client.y) / sy);
+            if (index < 0)
+                return;
+            select_space(static_cast<size_t>(index));
+        }
+        if (isolated)
+            return;
+        HMENU menu = CreatePopupMenu();
+        if (!menu)
+            return;
+        AppendMenuW(menu, MF_STRING, Rename, L"Переименовать\tF2");
+        AppendMenuW(menu, MF_STRING | (model.spaces.size() >= studio::max_spaces ? MF_GRAYED : 0), Duplicate,
+                    L"Дублировать\tCtrl+D");
+        AppendMenuW(menu, MF_STRING, Remove, L"Удалить\tDelete");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, OpenFolder, L"Открыть папку пространства");
+        SetForegroundWindow(window);
+        const UINT command =
+            TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, window, nullptr);
+        DestroyMenu(menu);
+        if (command)
+            action(static_cast<int>(command));
+    }
+    bool persist_before_disk_action() {
+        finish_rename();
+        if (isolated)
+            return false;
+        if (!model.preserve_positions(studio::load_spaces())) {
+            status = L"Уберите лишние файлы. Лимит 36";
+            invalidate();
+            return false;
+        }
+        if (!studio::save_spaces(model.spaces)) {
+            status = L"Не удалось сохранить пространство";
+            invalidate();
+            return false;
+        }
+        model.originals = model.spaces;
+        model.dirty = false;
+        status = L"Настройки сохранены для операции с файлами";
+        if (const HWND runtime = FindWindowW(studio::runtime_class, nullptr))
+            PostMessageW(runtime, studio::reload_message, 0, 0);
+        watch_current();
+        invalidate();
+        return true;
+    }
+    void folder_changed() {
+        if (isolated)
+            return;
+        model.tab = 1;
+        model.selected_file = -1;
+        file_offset = 0;
+        // The destination identity was saved before Shell received the drop. Files remain discoverable
+        // after a failed settings write or an immediate close because loading always rescans the folder.
+        if (studio::save_spaces(model.spaces)) {
+            model.originals = model.spaces;
+            model.dirty = false;
+            status = L"Содержимое папки обновлено";
+        } else {
+            model.dirty = true;
+            status = L"Файлы на диске. Настройки не сохранены";
+        }
+        if (const HWND runtime = FindWindowW(studio::runtime_class, nullptr))
+            PostMessageW(runtime, studio::reload_message, 0, 0);
+        watch_current();
+        invalidate();
+    }
+    void attach_drop() {
+        if (!folder_drop.attach(
+                window, [this]() { return model.spaces.empty() ? nullptr : &model.current(); },
+                [this]() { folder_changed(); },
+                [this](POINT point) {
+                    const float x = static_cast<float>(point.x) / sx;
+                    const float y = static_cast<float>(point.y) / sy;
+                    return x >= 330 && x < 1235 && y >= 48 && y < 840;
+                },
+                {}, [this]() { return persist_before_disk_action(); }))
+            status = L"Перетаскивание недоступно. Откройте папку пространства";
+        watch_current();
+    }
+    void open_folder() {
+        if (isolated)
+            return;
+        if (!persist_before_disk_action())
+            return;
+        if (!studio::ensure_folder(model.current())) {
+            status = L"Не удалось создать папку пространства";
+            return;
+        }
+        const auto folder = studio::space_folder(model.current());
+        if (reinterpret_cast<INT_PTR>(
+                ShellExecuteW(window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+            status = L"Не удалось открыть папку пространства";
+        else
+            status.clear();
+        watch_current();
+    }
+    bool key_action(WPARAM key, bool control, bool shift) {
+        if (key == VK_F2)
+            action(Rename);
+        else if (key == VK_DELETE)
+            action(model.tab == 1 && model.selected_file >= 0 ? RemoveFile : Remove);
+        else if (key == 'S' && control)
+            action(Apply);
+        else if (key == 'D' && control)
+            action(Duplicate);
+        else if (key == VK_APPS || (key == VK_F10 && shift))
+            context_menu({-1, -1});
+        else
+            return false;
+        return true;
     }
     void files_dialog() {
         wchar_t buffer[32768]{};
@@ -420,18 +637,25 @@ struct Editor {
             return;
         const std::filesystem::path first(buffer);
         const wchar_t* next = buffer + wcslen(buffer) + 1;
+        bool changed = false;
         if (*next == 0)
-            studio::add_file(model.current(), first.wstring());
+            changed = studio::add_file(model.current(), first.wstring());
         else
             while (*next) {
-                studio::add_file(model.current(), (first / next).wstring());
+                changed = studio::add_file(model.current(), (first / next).wstring()) || changed;
                 next += wcslen(next) + 1;
             }
-        model.dirty = true;
+        if (changed) {
+            model.dirty = true;
+            status.clear();
+        } else
+            status = L"Ссылка уже добавлена или достигнут лимит 36";
     }
     void begin_rename() {
         if (edit)
             return;
+        ensure_selected_visible();
+        invalidate();
         edit = CreateWindowExW(
             WS_EX_CLIENTEDGE, L"EDIT", model.current().name.c_str(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
             static_cast<int>(103 * sx),
@@ -452,6 +676,8 @@ struct Editor {
         edit = nullptr;
         if (!model.rename(value))
             status = L"Имя пустое или уже используется";
+        else
+            status.clear();
         DestroyWindow(old);
         invalidate();
     }
@@ -478,13 +704,18 @@ struct Editor {
             return;
         }
         model.originals = model.spaces;
+        watch_current();
         status =
             studio::launch_peer(true) ? L"Сохранено. Виджеты обновлены" : L"Не удалось запустить виджеты";
         model.dirty = false;
     }
     void action(int id) {
+        if (model.spaces.empty() && id > 0 && id != Add && id != Apply && id != Settings)
+            return;
         if (edit && id != Rename)
             finish_rename();
+        if (id != 0)
+            status.clear();
         if (id >= File && id < File + studio::max_items)
             model.selected_file = id - File;
         else if (id >= Eye && id < Eye + studio::max_spaces) {
@@ -496,10 +727,7 @@ struct Editor {
         } else if (id >= Row && id < Row + studio::max_spaces) {
             const size_t n = static_cast<size_t>(id - Row);
             if (n < model.spaces.size()) {
-                model.selected = n;
-                model.selected_file = -1;
-                file_offset = 0;
-                status.clear();
+                select_space(n);
             }
         } else if (id >= Accent && id < Accent + 5) {
             model.current().tint = id - Accent;
@@ -510,22 +738,38 @@ struct Editor {
         } else
             switch (id) {
             case Add:
-                if (model.add()) {
-                    space_offset = std::max(0, static_cast<int>(model.spaces.size()) - 8);
+            case Duplicate:
+                if (id == Add ? model.add() : model.duplicate()) {
+                    ensure_selected_visible();
                     file_offset = 0;
+                    watch_current();
                 } else
                     status = L"Максимум 16 пространств";
                 break;
-            case Remove:
-                if (model.spaces.size() > 1 &&
-                    (isolated ||
-                     MessageBoxW(window, L"Удалить пространство из студии? Файлы останутся на диске.",
-                                 L"Удаление пространства", MB_YESNO | MB_ICONQUESTION) == IDYES)) {
+            case Remove: {
+                const auto folder = studio::space_folder(model.current());
+                std::error_code error;
+                const bool remains = !isolated && !folder.empty() && std::filesystem::exists(folder, error) &&
+                                     !std::filesystem::is_empty(folder, error);
+                std::wstring prompt = L"Удалить пространство из студии? Файлы останутся на диске.";
+                if (remains)
+                    prompt += L"\n\nПапка с файлами:\n" + folder.wstring();
+                if (isolated || MessageBoxW(window, prompt.c_str(), L"Удаление пространства",
+                                            MB_YESNO | MB_ICONQUESTION) == IDYES) {
                     model.remove();
-                    space_offset =
-                        std::min(space_offset, std::max(0, static_cast<int>(model.spaces.size()) - 8));
+                    ensure_selected_visible();
                     file_offset = 0;
+                    watch_current();
+                    if (remains) {
+                        status = L"Файлы сохранены: " + folder.wstring();
+                        MessageBoxW(window, (L"Файлы остались в папке:\n\n" + folder.wstring()).c_str(),
+                                    L"Файлы сохранены", MB_OK | MB_ICONINFORMATION);
+                    }
                 }
+                break;
+            }
+            case OpenFolder:
+                open_folder();
                 break;
             case Rename:
                 begin_rename();
@@ -552,11 +796,25 @@ struct Editor {
             case RemoveFile:
                 if (model.selected_file >= 0 &&
                     static_cast<size_t>(model.selected_file) < model.current().items.size()) {
-                    model.current().items.erase(model.current().items.begin() + model.selected_file);
-                    model.selected_file = -1;
-                    file_offset = std::min(file_offset,
-                                           std::max(0, static_cast<int>(model.current().items.size()) - 10));
-                    model.dirty = true;
+                    const auto& item = model.current().items[static_cast<size_t>(model.selected_file)];
+                    if (studio::managed_item(model.current(), item)) {
+                        // Managed entries represent actual files. Explorer owns their delete workflow.
+                        if (!isolated) {
+                            const auto arguments = L"/select,\"" + item.path + L"\"";
+                            if (reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", L"explorer.exe",
+                                                                        arguments.c_str(), nullptr,
+                                                                        SW_SHOWNORMAL)) <= 32)
+                                status = L"Не удалось открыть Проводник";
+                            else
+                                status = L"Удаляйте файл через Проводник";
+                        }
+                    } else {
+                        model.current().items.erase(model.current().items.begin() + model.selected_file);
+                        model.selected_file = -1;
+                        file_offset = std::min(
+                            file_offset, std::max(0, static_cast<int>(model.current().items.size()) - 10));
+                        model.dirty = true;
+                    }
                 }
                 break;
             case Settings:
@@ -564,7 +822,8 @@ struct Editor {
                     MessageBoxW(window,
                                 L"Widget Studio\n\nПространства → Капля\nНастройки сохраняются в профиле "
                                 L"Windows.\nОбразцы без пути служат для демонстрации.\n\nF2 — переименовать; "
-                                L"Delete — удалить; Ctrl+S — применить.",
+                                L"Delete — удалить; Ctrl+D — дублировать; Ctrl+S — применить.\n"
+                                L"Apps или Shift+F10 — действия пространства.",
                                 L"Настройки", MB_OK | MB_ICONINFORMATION);
                 break;
             case -1:
@@ -621,6 +880,19 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         if (!e->isolated && e->model.preserve_positions(studio::load_spaces())) {
             e->model.selected_file = -1;
             e->file_offset = 0;
+            e->watch_current();
+            e->invalidate();
+        }
+        return 0;
+    case studio::folder_change:
+        studio::FolderWatch::receive(wp, lp);
+        if (!e->isolated && !e->model.spaces.empty() && studio::refresh_folder(e->model.current())) {
+            for (auto& original : e->model.originals)
+                if (original.id == e->model.current().id)
+                    studio::refresh_folder(original);
+            e->model.selected_file = -1;
+            e->file_offset = 0;
+            e->status = L"Содержимое папки обновлено";
             e->invalidate();
         }
         return 0;
@@ -694,7 +966,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         if (static_cast<float>(point.x) < 330 * e->sx)
             e->space_offset = std::clamp(e->space_offset + delta, 0,
                                          std::max(0, static_cast<int>(e->model.spaces.size()) - 8));
-        else if (e->model.tab == 1 && static_cast<float>(point.x) > 1235 * e->sx)
+        else if (!e->model.spaces.empty() && e->model.tab == 1 && static_cast<float>(point.x) > 1235 * e->sx)
             e->file_offset = std::clamp(e->file_offset + delta, 0,
                                         std::max(0, static_cast<int>(e->model.current().items.size()) - 10));
         e->invalidate();
@@ -704,30 +976,13 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         if (LOWORD(wp) == 101 && HIWORD(wp) == EN_KILLFOCUS)
             e->finish_rename();
         return 0;
+    case WM_CONTEXTMENU:
+        e->context_menu({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        return 0;
     case WM_KEYDOWN:
-        if (wp == VK_F2)
-            e->begin_rename();
-        else if (wp == VK_DELETE)
-            e->action(e->model.tab == 1 ? RemoveFile : Remove);
-        else if (wp == 'S' && (GetKeyState(VK_CONTROL) & 0x8000))
-            e->action(Apply);
-        return 0;
-    case WM_DROPFILES: {
-        const auto drop = reinterpret_cast<HDROP>(wp);
-        const UINT count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
-        for (UINT i = 0; i < count; ++i) {
-            const UINT length = DragQueryFileW(drop, i, nullptr, 0);
-            std::wstring path(static_cast<size_t>(length) + 1, L'\0');
-            DragQueryFileW(drop, i, path.data(), length + 1);
-            path.resize(length);
-            studio::add_file(e->model.current(), path);
-        }
-        DragFinish(drop);
-        e->model.tab = 1;
-        e->model.dirty = true;
-        e->invalidate();
-        return 0;
-    }
+        if (e->key_action(wp, (GetKeyState(VK_CONTROL) & 0x8000) != 0, (GetKeyState(VK_SHIFT) & 0x8000) != 0))
+            return 0;
+        break;
     case WM_CLOSE:
         e->finish_rename();
         if (!e->isolated && e->model.dirty) {
@@ -744,6 +999,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         DestroyWindow(window);
         return 0;
     case WM_DESTROY:
+        e->folder_drop.detach();
+        e->folder_watch.reset();
         PostQuitMessage(0);
         return 0;
     default:
@@ -767,23 +1024,65 @@ bool save_snapshot(Editor& editor, const wchar_t* path) {
 }
 bool tests(Editor& e) {
     e.isolated = true;
+    e.model = Model(studio::defaults());
     const auto original = e.model.spaces.size();
+    e.status = L"stale";
     e.action(Add);
-    if (e.model.spaces.size() != original + 1)
+    if (e.model.spaces.size() != original + 1 || !e.status.empty() || e.model.current().id.empty())
         return false;
-    if (!e.model.rename(L"Тест") || e.model.rename(L""))
+    if (!e.model.rename(L"Тест") || e.model.rename(L"") || e.model.rename(L"   ") ||
+        e.model.rename(e.model.spaces.front().name))
+        return false;
+    e.model.current().items = {{L"Reference", L"C:\\reference.txt", -1}};
+    e.model.current().x = 433;
+    e.model.current().y = 244;
+    e.model.current().tint = 3;
+    e.model.current().size = 200;
+    e.model.selected_file = 0;
+    const auto source = e.model.current();
+    if (!e.key_action('D', true, false))
+        return false;
+    if (e.model.spaces.size() != original + 2 || e.model.current().id == source.id ||
+        e.model.current().name == source.name || e.model.current().x != -1 || e.model.current().y != -1 ||
+        e.model.current().tint != source.tint || e.model.current().size != source.size ||
+        e.model.current().items.size() != 1 ||
+        e.model.current().items.front().path != source.items.front().path || e.model.selected_file != -1)
+        return false;
+    e.model.current().items.front().name = L"Independent";
+    if (e.model.spaces[e.model.selected - 1].items.front().name != L"Reference")
+        return false;
+    e.action(Duplicate);
+    const auto another_name = e.model.current().name;
+    e.action(Row + static_cast<int>(original));
+    e.action(Duplicate);
+    if (e.model.current().name == another_name)
+        return false;
+    e.action(Row + 2);
+    POINT context_point{300, 160};
+    ClientToScreen(e.window, &context_point);
+    e.context_menu(context_point);
+    if (e.model.selected != 0 || !e.key_action(VK_APPS, false, false) || !e.key_action(VK_F10, false, true))
+        return false;
+    if (e.space_at(300, 160) != 0 || e.space_at(20, 230) != -1 || e.space_at(400, 160) != -1)
+        return false;
+    e.select_space(0);
+    if (!e.key_action(VK_F2, false, false) || !e.edit)
+        return false;
+    SetWindowTextW(e.edit, L"Keyboard rename");
+    e.finish_rename();
+    if (e.model.current().name != L"Keyboard rename" || e.edit)
+        return false;
+    if (e.model.selected || e.file_offset || e.model.selected_file != -1)
         return false;
     e.action(Eye + static_cast<int>(e.model.selected));
     if (e.model.current().visible)
         return false;
     e.action(Accent + 3);
-    if (e.model.current().tint != 3)
-        return false;
     e.set_slider(Size, 1644);
-    if (e.model.current().size != 220)
+    if (e.model.current().tint != 3 || e.model.current().size != 220)
         return false;
     e.action(TabFiles);
-    e.model.current().items.push_back({L"Образец", L"", 0});
+    e.model.current().items = {{L"Sample", L"", 0}};
     e.model.selected_file = 0;
     e.action(RemoveFile);
     if (!e.model.current().items.empty())
@@ -796,13 +1095,38 @@ bool tests(Editor& e) {
     latest[0].x = 433;
     latest[0].y = 244;
     latest[0].items = {{L"Заметка", L"C:\\notes.txt", -1}};
+    e.model.rename(L"Renamed before reload");
     e.model.spaces[0].tint = 4;
-    e.model.preserve_positions(latest);
-    if (e.model.spaces[0].x != 433 || e.model.spaces[0].tint != 4 || e.model.spaces[0].items.size() != 1 ||
-        e.model.spaces[0].items.front().name != L"Заметка")
+    if (!e.model.preserve_positions(latest) || e.model.spaces[0].x != 433 || e.model.spaces[0].tint != 4 ||
+        e.model.spaces[0].items.size() != 1 || e.model.spaces[0].items.front().name != L"Заметка")
         return false;
+    const auto before_remove = e.model.spaces.size();
+    if (!e.key_action(VK_DELETE, false, false))
+        return false;
+    if (e.model.spaces.size() != before_remove - 1)
+        return false;
+    while (e.model.spaces.size() < studio::max_spaces)
+        e.action(Duplicate);
+    const auto last_id = e.model.current().id;
+    e.action(Duplicate);
+    if (e.model.spaces.size() != studio::max_spaces || e.model.current().id != last_id || e.status.empty() ||
+        e.model.selected < static_cast<size_t>(e.space_offset) ||
+        e.model.selected >= static_cast<size_t>(e.space_offset + 8))
+        return false;
+    e.action(Add);
+    if (e.model.spaces.size() != studio::max_spaces)
+        return false;
+    while (e.model.spaces.size() > 1)
+        e.action(Remove);
+    const auto final_id = e.model.current().id;
     e.action(Remove);
-    if (e.model.spaces.size() != original)
+    if (!e.model.spaces.empty())
+        return false;
+    e.action(Duplicate);
+    if (!e.model.spaces.empty())
+        return false;
+    e.action(Add);
+    if (e.model.spaces.size() != 1 || e.model.current().id == final_id)
         return false;
     e.action(Apply);
     return !e.model.dirty;
@@ -810,6 +1134,18 @@ bool tests(Editor& e) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
+    struct OleApartment {
+        HRESULT result = OleInitialize(nullptr);
+        ~OleApartment() {
+            if (SUCCEEDED(result))
+                OleUninitialize();
+        }
+    } apartment;
+    if (FAILED(apartment.result)) {
+        MessageBoxW(nullptr, L"Не удалось инициализировать Windows OLE для работы с файлами.",
+                    L"Widget Studio", MB_OK | MB_ICONERROR);
+        return 1;
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     GdiplusStartupInput input;
     ULONG_PTR token = 0;
@@ -828,8 +1164,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
     }
     {
         Editor editor(test || snapshot ? studio::defaults() : studio::load_spaces());
-        if (editor.model.spaces.empty())
-            editor.model = Model(studio::defaults());
         if (snapshot)
             result = save_snapshot(editor, argv[2]) ? 0 : 2;
         else {
@@ -847,18 +1181,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
                 SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
                 const int width = std::min<int>(base_width, area.right - area.left);
                 const int height = std::min<int>(base_height, area.bottom - area.top);
-                HWND window = CreateWindowExW(
-                    WS_EX_APPWINDOW | WS_EX_ACCEPTFILES, studio::studio_class, L"Widget Studio",
-                    WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
-                    (area.left + area.right - width) / 2, (area.top + area.bottom - height) / 2, width,
-                    height, nullptr, nullptr, instance, &editor);
+                HWND window = CreateWindowExW(WS_EX_APPWINDOW, studio::studio_class, L"Widget Studio",
+                                              WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
+                                              (area.left + area.right - width) / 2,
+                                              (area.top + area.bottom - height) / 2, width, height, nullptr,
+                                              nullptr, instance, &editor);
                 if (!window)
                     result = 4;
                 else if (test) {
                     result = tests(editor) ? 0 : 5;
                     DestroyWindow(window);
                 } else {
-                    DragAcceptFiles(window, TRUE);
+                    editor.attach_drop();
                     ShowWindow(window, show);
                     UpdateWindow(window);
                     MSG message{};

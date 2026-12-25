@@ -185,7 +185,7 @@ struct Renderer::Impl {
     ComPtr<ID2D1Bitmap1> surface;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<IDWriteFactory> write;
-    ComPtr<IDWriteTextFormat> title, label, empty;
+    ComPtr<IDWriteTextFormat> title, label, empty, file_label;
     ComPtr<ID2D1Bitmap> samples;
     std::unordered_map<std::wstring, ComPtr<ID2D1Bitmap>> icons;
     ShellIcons shell;
@@ -323,6 +323,9 @@ struct Renderer::Impl {
                                     reinterpret_cast<IUnknown**>(write.GetAddressOf())));
         title = format(39.f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         label = format(20.f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        file_label = format(19.f, DWRITE_FONT_WEIGHT_NORMAL);
+        file_label->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        file_label->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         empty = format(24.f, DWRITE_FONT_WEIGHT_NORMAL);
         require(canvas->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush));
         canvas->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -357,6 +360,10 @@ struct Renderer::Impl {
         if (alpha <= 0)
             return;
         auto block = D2D1::RectF(x - width / 2, y - 31, x + width / 2, y + 31);
+        if (style == file_label.Get()) {
+            block.top = y - 12;
+            block.bottom = block.top + 52;
+        }
         auto output = [&] {
             canvas->DrawTextW(name.c_str(), static_cast<UINT>(name.size()), style, block, brush.Get(),
                               D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
@@ -393,6 +400,13 @@ struct Renderer::Impl {
                                D2D1::Matrix3x2F::Translation(v.x, v.y) * scale;
             canvas->SetTransform(local);
             const float size = hovered == i ? 1.06f : 1;
+            if (f.selected[i] && captions > 0) {
+                const auto box = D2D1::RoundedRect(D2D1::RectF(-83, -52, 83, 98), 8, 8);
+                brush->SetColor(D2D1::ColorF(.31f, .68f, 1.f, .31f * captions));
+                canvas->FillRoundedRectangle(box, brush.Get());
+                brush->SetColor(D2D1::ColorF(.76f, .9f, 1.f, .82f * captions));
+                canvas->DrawRoundedRectangle(box, brush.Get(), 1.5f);
+            }
             if (item.sample >= 0 && item.sample < 9) {
                 const float left = item.sample * 128.f;
                 const auto from = D2D1::RectF(left, 0, left + 128, 96);
@@ -400,15 +414,28 @@ struct Renderer::Impl {
                 canvas->DrawBitmap(samples.Get(), to, v.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, from);
             } else if (auto* img = icon(item.path, f.notify)) {
                 const auto bounds = D2D1::RectF(-41 * size, -41 * size, 41 * size, 41 * size);
-                canvas->DrawBitmap(img, bounds, v.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                canvas->DrawBitmap(img, bounds, v.opacity * (f.cut[i] ? .5f : 1.f),
+                                   D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             } else
                 text(L"?", title.Get(), 0, 0, 100, v.opacity);
             constexpr float labels[]{213, 405, 603, 214, 405, 602, 214, 405, 602};
             const float baseline = (n == 9 ? (i < 3 ? 315.5f : i < 6 ? 470.5f : 631.f) : v.y + 65.f);
             const float shift = n == 9 ? labels[i] - v.x : 0;
-            text(item.name, label.Get(), shift, (baseline - v.y) / v.scale, 163, captions);
+            if (item.sample < 0)
+                text(item.name, file_label.Get(), 0, 60, 164, captions);
+            else
+                text(item.name, label.Get(), shift, (baseline - v.y) / v.scale, 163, captions);
         }
         canvas->SetTransform(D2D1::Matrix3x2F::Identity());
+        if (!IsRectEmpty(&f.marquee)) {
+            const auto r =
+                D2D1::RectF(static_cast<float>(f.marquee.left), static_cast<float>(f.marquee.top),
+                            static_cast<float>(f.marquee.right), static_cast<float>(f.marquee.bottom));
+            brush->SetColor(D2D1::ColorF(.23f, .58f, 1.f, .21f));
+            canvas->FillRectangle(r, brush.Get());
+            brush->SetColor(D2D1::ColorF(.6f, .85f, 1.f, .9f));
+            canvas->DrawRectangle(r, brush.Get());
+        }
         require(canvas->EndDraw());
     }
     Params params(const Space& s, const Frame& f) {

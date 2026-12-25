@@ -1,4 +1,9 @@
 #include "core/spaces.hpp"
+#include "core/shell_ops.hpp"
+#include "core/folder_drop.hpp"
+#include "selection.hpp"
+#include <commctrl.h>
+#include <utility>
 #include "graphics/drop_renderer.hpp"
 #include "widgets/drop/motion.hpp"
 #include <windows.h>
@@ -24,7 +29,8 @@ constexpr UINT_PTR animation_timer = 1, leave_timer = 2;
 constexpr UINT tray_message = WM_APP + 20;
 constexpr wchar_t widget_class[] = L"WidgetStudio.Runtime.Drop";
 constexpr wchar_t test_control_class[] = L"WidgetStudio.Runtime.TestControl";
-constexpr UINT menu_studio = 1, menu_exit = 2, menu_remove = 3, menu_folder = 4;
+constexpr UINT menu_studio = 1, menu_exit = 2, menu_paste = 3, menu_folder = 4, menu_link = 5,
+               menu_refresh = 6, menu_new = 7;
 struct App;
 struct Widget;
 LRESULT CALLBACK control_proc(HWND, UINT, WPARAM, LPARAM);
@@ -47,88 +53,32 @@ HWND desktop_host() {
     return search.host;
 }
 
-class DragSource final : public IDropSource {
-    ULONG references_ = 1;
-
-  public:
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** result) override {
-        if (!result)
-            return E_POINTER;
-        *result = nullptr;
-        if (id == IID_IUnknown || id == IID_IDropSource)
-            *result = static_cast<IDropSource*>(this);
-        if (!*result)
-            return E_NOINTERFACE;
-        AddRef();
-        return S_OK;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
-    ULONG STDMETHODCALLTYPE Release() override {
-        const ULONG left = --references_;
-        if (!left)
-            delete this;
-        return left;
-    }
-    HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escape, DWORD keys) override {
-        return escape ? DRAGDROP_S_CANCEL : ((keys & MK_LBUTTON) ? S_OK : DRAGDROP_S_DROP);
-    }
-    HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
-};
-
-void drag_file(const std::wstring& path) {
-    if (path.empty())
-        return;
-    IShellItem* item = nullptr;
-    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&item))))
-        return;
-    IDataObject* data = nullptr;
-    const HRESULT bound = item->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data));
-    item->Release();
-    if (FAILED(bound))
-        return;
-    auto* source = new DragSource;
-    DWORD effect = DROPEFFECT_NONE;
-    // Never advertise MOVE: removing an item is an explicit separate command.
-    DoDragDrop(data, source, DROPEFFECT_COPY | DROPEFFECT_LINK, &effect);
-    source->Release();
-    data->Release();
-}
-
-struct DropTarget final : IDropTarget {
-    ULONG references = 1;
-    Widget& widget;
-    bool accepted = false;
-    explicit DropTarget(Widget& value) : widget(value) {}
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** result) override {
-        if (!result)
-            return E_POINTER;
-        *result = nullptr;
-        if (id == IID_IUnknown || id == IID_IDropTarget)
-            *result = static_cast<IDropTarget*>(this);
-        if (!*result)
-            return E_NOINTERFACE;
-        AddRef();
-        return S_OK;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
-    ULONG STDMETHODCALLTYPE Release() override {
-        const ULONG left = --references;
-        if (!left)
-            delete this;
-        return left;
-    }
-    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject*, DWORD, POINTL, DWORD*) override;
-    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD*) override;
-    HRESULT STDMETHODCALLTYPE DragLeave() override;
-    HRESULT STDMETHODCALLTYPE Drop(IDataObject*, DWORD, POINTL, DWORD*) override;
-};
-
 struct Widget {
     App& app;
     studio::Space space;
     size_t index;
     HWND window = nullptr;
-    DropTarget* target = nullptr;
+
+    studio::FolderDrop target;
+    studio::FolderWatch watch;
+    studio::Selection selection;
+    bool marquee = false, delay_select = false, busy = false;
+    HWND edit = nullptr;
+    DWORD cut_sequence = 0;
+    unsigned activations = 0;
+    std::wstring rename_path;
+    POINT press_local{};
+    studio::shell::Paths selected_paths() const;
+    void activate();
+    void sync(bool force);
+    void after_operation(const studio::shell::Paths&);
+    void select_at(int, bool, bool);
+    void focus_window();
+    void paste(bool);
+    void key(UINT, bool, bool, bool);
+    void begin_rename();
+    void end_rename(bool);
+    void resume_hover();
     studio::drop::Motion motion;
     studio::Frame frame;
     Clock::time_point last_tick = Clock::now();
@@ -151,7 +101,7 @@ struct Widget {
     void pointer_move(POINT point, WPARAM keys);
     void context(POINT point);
     void save_position();
-    void dropped(HDROP files);
+
     LRESULT message(UINT, WPARAM, LPARAM);
 };
 
@@ -189,10 +139,12 @@ Widget::Widget(App& owner, studio::Space value, size_t position)
     : app(owner), space(std::move(value)), index(position) {}
 Widget::~Widget() {
     app.renderer.detach(window);
-    if (target) {
-        RevokeDragDrop(window);
-        target->Release();
-    }
+    if (edit)
+        DestroyWindow(edit);
+    watch.reset();
+    target.detach();
+    if (window && !app.test)
+        RemoveClipboardFormatListener(window);
     if (window)
         DestroyWindow(window);
 }
@@ -200,17 +152,26 @@ bool Widget::create() {
     DWORD style = WS_POPUP;
     if (app.desktop)
         style = WS_CHILD;
-    window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, widget_class,
-                             space.name.c_str(), style, 0, 0, 1, 1, app.desktop, nullptr, app.instance, this);
+    window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, widget_class, space.name.c_str(),
+                             style, 0, 0, 1, 1, app.desktop, nullptr, app.instance, this);
     if (!window)
         return false;
     place();
     if (!app.test) {
-        target = new DropTarget(*this);
-        if (FAILED(RegisterDragDrop(window, target))) {
-            target->Release();
-            target = nullptr;
+        if (studio::ensure_folder(space)) {
+            studio::refresh_folder(space);
+            watch.watch(window, space);
         }
+        AddClipboardFormatListener(window);
+        target.attach(
+            window, [this] { return &space; }, [this] { sync(true); },
+            [this](POINT local) {
+                if (!studio::inside(frame, local))
+                    return false;
+                enter(local);
+                return true;
+            },
+            [this] { resume_hover(); });
     }
     render();
     if (!frames)
@@ -334,14 +295,31 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
         POINT screen = point;
         ClientToScreen(window, &screen);
         const int dx = screen.x - press_screen.x, dy = screen.y - press_screen.y;
+        if (marquee) {
+            selection.rectangle(frame, static_cast<int>(space.items.size()), press_local, point);
+            render();
+            return;
+        }
         if (!moving &&
             (std::abs(dx) >= GetSystemMetrics(SM_CXDRAG) || std::abs(dy) >= GetSystemMetrics(SM_CYDRAG))) {
             if (pressed_item >= 0 && static_cast<size_t>(pressed_item) < space.items.size()) {
-                const std::wstring path = space.items[static_cast<size_t>(pressed_item)].path;
+                const auto paths = selected_paths();
                 pressed = false;
                 ReleaseCapture();
-                if (!app.test)
-                    drag_file(path);
+                if (!app.test && !paths.empty()) {
+                    busy = true;
+                    studio::shell::drag(window, paths);
+                    after_operation(paths);
+                    busy = false;
+                    resume_hover();
+                }
+                return;
+            }
+            if (frame.progress >= .99f && press_local.y > frame.side / 4 &&
+                !(GetKeyState(VK_MENU) & 0x8000)) {
+                marquee = true;
+                selection.rectangle(frame, static_cast<int>(space.items.size()), press_local, point);
+                render();
                 return;
             }
             moving = true;
@@ -365,9 +343,9 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
 void App::persist(const Widget& widget, const std::function<void(studio::Space&)>& change) {
     studio::Spaces current = test ? spaces : studio::load_spaces();
     size_t position = widget.index;
-    if (position >= current.size() || current[position].name != widget.space.name) {
+    if (position >= current.size() || current[position].id != widget.space.id) {
         const auto found = std::find_if(current.begin(), current.end(), [&](const studio::Space& value) {
-            return value.name == widget.space.name;
+            return value.id == widget.space.id;
         });
         if (found == current.end())
             return;
@@ -392,68 +370,329 @@ void Widget::save_position() {
         value.y = y;
     });
 }
-void Widget::dropped(HDROP files) {
-    std::vector<std::wstring> paths;
-    const UINT count = DragQueryFileW(files, 0xFFFFFFFF, nullptr, 0);
-    for (UINT i = 0; i < count && i < studio::max_items; ++i) {
-        const UINT length = DragQueryFileW(files, i, nullptr, 0);
-        std::wstring path(static_cast<size_t>(length) + 1, L'\0');
-        DragQueryFileW(files, i, path.data(), length + 1);
-        path.resize(length);
-        paths.push_back(std::move(path));
+studio::shell::Paths Widget::selected_paths() const {
+    studio::shell::Paths paths;
+    for (size_t i = 0; i < space.items.size(); ++i)
+        if (frame.selected[i] && !space.items[i].path.empty())
+            paths.push_back(space.items[i].path);
+    return paths;
+}
+void Widget::activate() {
+    if (app.test) {
+        ++activations;
+        return;
     }
-    app.persist(*this, [&](studio::Space& value) {
-        for (const auto& path : paths)
-            studio::add_file(value, path);
+    for (size_t i = 0; i < space.items.size(); ++i)
+        if (frame.selected[i] && space.items[i].sample < 0 && !studio::open_item(space.items[i]))
+            MessageBoxW(window, space.items[i].path.c_str(), L"Не удалось открыть файл",
+                        MB_OK | MB_ICONWARNING);
+}
+void Widget::sync(bool force) {
+    if (app.test)
+        return;
+    if (studio::refresh_folder(space) || force) {
+        selection.reset(frame);
+        frame.cut.reset();
+        const auto items = space.items;
+        app.persist(*this, [&](studio::Space& current) { current.items = items; });
+        render();
+    }
+}
+void Widget::after_operation(const studio::shell::Paths& paths) {
+    // Drop stale references only for the items affected by this command.
+    const auto erased = std::erase_if(space.items, [&](const studio::Item& item) {
+        if (std::find(paths.begin(), paths.end(), item.path) == paths.end())
+            return false;
+        if (GetFileAttributesW(item.path.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return false;
+        const DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
     });
-    if (!app.test)
-        PostMessageW(app.control, studio::reload_message, 0, 0);
+    sync(erased != 0);
+}
+void Widget::select_at(int item, bool ctrl, bool shift) {
+    selection.select(frame, item, ctrl, shift);
+    render();
+}
+void Widget::focus_window() {
+    for (const auto& w : app.widgets)
+        if (w.get() != this && w->frame.selected.any()) {
+            w->selection.reset(w->frame);
+            w->render();
+        }
+    if (!app.test) {
+        if (!app.desktop)
+            SetForegroundWindow(window);
+        SetFocus(window);
+    }
+}
+void Widget::paste(bool as_link) {
+    if (!app.test && studio::ensure_folder(space)) {
+        studio::shell::paste(window, studio::space_folder(space), as_link);
+        sync(false);
+    }
+}
+void Widget::key(UINT key, bool ctrl, bool shift, bool alt) {
+    const int count = static_cast<int>(space.items.size());
+    if (key == VK_ESCAPE) {
+        selection.reset(frame);
+        render();
+        return;
+    }
+    if (key == VK_F5) {
+        app.renderer.reset_background();
+        sync(true);
+        return;
+    }
+    if (ctrl && key == 'A') {
+        selection.all(frame, count);
+        render();
+        return;
+    }
+    if (key == VK_HOME || key == VK_END || (key >= VK_LEFT && key <= VK_DOWN)) {
+        selection.navigate(frame, static_cast<int>(key), count, ctrl, shift);
+        render();
+        return;
+    }
+    if (key == VK_SPACE && selection.focus >= 0) {
+        select_at(selection.focus, ctrl, shift);
+        return;
+    }
+    if (key == VK_APPS || (shift && key == VK_F10)) {
+        context({-1, -1});
+        return;
+    }
+    if (key == VK_RETURN && !alt && frame.selected.any()) {
+        activate();
+        return;
+    }
+    if (app.test)
+        return;
+    const auto paths = selected_paths();
+    if (ctrl && key == 'V') {
+        paste(shift);
+        return;
+    }
+    if (ctrl && shift && key == 'N' && studio::ensure_folder(space)) {
+        const auto folder = studio::space_folder(space);
+        std::error_code ec;
+        for (int i = 1; i <= 1000; ++i) {
+            const auto name =
+                i == 1 ? std::wstring(L"Новая папка") : L"Новая папка (" + std::to_wstring(i) + L")";
+            const auto path = folder / name;
+            if (std::filesystem::create_directory(path, ec)) {
+                sync(true);
+                for (size_t j = 0; j < space.items.size(); ++j)
+                    if (space.items[j].path == path.wstring()) {
+                        select_at(static_cast<int>(j), false, false);
+                        begin_rename();
+                        break;
+                    }
+                break;
+            }
+            if (ec)
+                break;
+        }
+        return;
+    }
+    if (paths.empty())
+        return;
+    if (key == VK_F2) {
+        begin_rename();
+        return;
+    }
+    if (ctrl && (key == 'C' || key == 'X' || key == VK_INSERT)) {
+        if (studio::shell::clipboard(paths, key == 'X')) {
+            cut_sequence = GetClipboardSequenceNumber();
+            frame.cut.reset();
+            if (key == 'X')
+                frame.cut = frame.selected;
+            render();
+        }
+    } else if (key == VK_DELETE || (ctrl && key == 'D')) {
+        studio::shell::remove(window, paths, shift);
+        after_operation(paths);
+    } else if (alt && key == VK_RETURN)
+        studio::shell::properties(window, paths);
+    else if (ctrl && key == 'L' && studio::ensure_folder(space)) {
+        studio::shell::create_shortcuts(window, paths, studio::space_folder(space));
+        sync(false);
+    }
+}
+constexpr UINT rename_done = WM_APP + 86;
+LRESULT CALLBACK edit_proc(HWND edit, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR owner) {
+    if (msg == WM_KEYDOWN && (wp == VK_ESCAPE || wp == VK_RETURN)) {
+        PostMessageW(reinterpret_cast<HWND>(owner), rename_done, wp == VK_RETURN,
+                     reinterpret_cast<LPARAM>(edit));
+        return 0;
+    }
+    if (msg == WM_KILLFOCUS)
+        PostMessageW(reinterpret_cast<HWND>(owner), rename_done, TRUE, reinterpret_cast<LPARAM>(edit));
+    if (msg == WM_NCDESTROY)
+        RemoveWindowSubclass(edit, edit_proc, 1);
+    return DefSubclassProc(edit, msg, wp, lp);
+}
+void Widget::begin_rename() {
+    if (edit || app.test || frame.selected.count() != 1)
+        return;
+    const auto paths = selected_paths();
+    if (paths.size() != 1)
+        return;
+    rename_path = paths.front();
+    const auto path = std::filesystem::path(rename_path);
+    const auto ext = path.extension().wstring();
+    const bool shortcut = !_wcsicmp(ext.c_str(), L".lnk") || !_wcsicmp(ext.c_str(), L".url");
+    const bool hidden = shortcut || studio::display_name(path) == path.stem().wstring();
+    const auto value = hidden ? path.stem().wstring() : path.filename().wstring();
+    const auto it = std::find_if(space.items.begin(), space.items.end(),
+                                 [&](const auto& item) { return item.path == rename_path; });
+    const auto slot =
+        studio::water::slot(static_cast<int>(space.items.size()), static_cast<int>(it - space.items.begin()));
+    POINT pt{static_cast<LONG>(slot.x * frame.side / 800),
+             static_cast<LONG>((slot.y + 45 * slot.scale) * frame.side / 800)};
+    ClientToScreen(window, &pt);
+    const int width = std::clamp(frame.side / 2, 180, 360);
+    edit = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_CLIENTEDGE, L"EDIT", value.c_str(),
+                           WS_POPUP | ES_AUTOHSCROLL, pt.x - width / 2, pt.y, width, 30, window, nullptr,
+                           app.instance, nullptr);
+    if (!edit)
+        return;
+    SetWindowSubclass(edit, edit_proc, 1, reinterpret_cast<DWORD_PTR>(window));
+    SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), 0);
+    SendMessageW(edit, EM_SETLIMITTEXT, 255, 0);
+    SendMessageW(edit, EM_SETSEL, 0, shortcut ? -1 : static_cast<LPARAM>(path.stem().wstring().size()));
+    ShowWindow(edit, SW_SHOW);
+    SetFocus(edit);
+}
+void Widget::end_rename(bool commit) {
+    wchar_t text[256]{};
+    GetWindowTextW(edit, text, 256);
+    const HWND old = std::exchange(edit, nullptr);
+    DestroyWindow(old);
+    SetFocus(window);
+    if (commit && *text) {
+        const std::filesystem::path old_path(rename_path);
+        std::wstring name(text);
+        if (!old_path.extension().empty() && studio::display_name(old_path) == old_path.stem().wstring() &&
+            _wcsicmp(std::filesystem::path(name).extension().c_str(), old_path.extension().c_str()))
+            name += old_path.extension().wstring();
+        if (studio::shell::rename(window, rename_path, name)) {
+            auto next = old_path.parent_path() / name;
+            const auto ext = old_path.extension().wstring();
+            if ((!_wcsicmp(ext.c_str(), L".lnk") || !_wcsicmp(ext.c_str(), L".url")) &&
+                _wcsicmp(next.extension().c_str(), ext.c_str()))
+                next += ext;
+            for (auto& item : space.items)
+                if (item.path == rename_path && GetFileAttributesW(next.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    item.path = next.wstring();
+                    item.name = studio::display_name(next);
+                }
+            sync(true);
+        }
+    }
+    rename_path.clear();
+    resume_hover();
+}
+void Widget::resume_hover() {
+    POINT p{};
+    GetCursorPos(&p);
+    ScreenToClient(window, &p);
+    if (studio::inside(frame, p))
+        pointer_move(p, 0);
+    else
+        leave();
 }
 void Widget::context(POINT point) {
-    HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, menu_studio, L"Открыть студию");
-    POINT local = point;
-    ScreenToClient(window, &local);
-    const int selected = studio::item_at(space, frame, local);
-    if (selected >= 0 && static_cast<size_t>(selected) < space.items.size()) {
-        AppendMenuW(menu, MF_STRING, menu_folder, L"Показать в Проводнике");
-        AppendMenuW(menu, MF_STRING, menu_remove, L"Убрать из пространства");
+    if (app.test)
+        return;
+    const bool keyboard = point.x == -1 && point.y == -1;
+    if (keyboard)
+        point = {space.x, space.y};
+    else {
+        POINT local = point;
+        ScreenToClient(window, &local);
+        const int i = studio::item_at(space, frame, local);
+        if (i < 0 || !frame.selected[i])
+            select_at(i, false, false);
     }
+    const auto paths = selected_paths();
+    if (!paths.empty()) {
+        studio::shell::context(window, paths, point);
+        after_operation(paths);
+        return;
+    }
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, menu_folder, L"Открыть папку пространства");
+    AppendMenuW(menu, MF_STRING, menu_paste, L"Вставить\tCtrl+V");
+    AppendMenuW(menu, MF_STRING, menu_link, L"Вставить ярлык\tCtrl+Shift+V");
+    AppendMenuW(menu, MF_STRING, menu_new, L"Создать папку\tCtrl+Shift+N");
+    AppendMenuW(menu, MF_STRING, menu_refresh, L"Обновить\tF5");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, menu_studio, L"Открыть студию");
     AppendMenuW(menu, MF_STRING, menu_exit, L"Закрыть виджеты");
-    SetForegroundWindow(app.control);
-    const UINT command = static_cast<UINT>(
-        TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, app.control, nullptr));
+    const auto command =
+        TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, window, nullptr);
     DestroyMenu(menu);
-    if (command == menu_studio && !app.test)
+    if (command == menu_folder && studio::ensure_folder(space))
+        ShellExecuteW(window, L"open", studio::space_folder(space).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (command == menu_studio)
         studio::launch_peer(false);
     if (command == menu_exit)
         PostMessageW(app.control, WM_CLOSE, 0, 0);
-    if (selected < 0 || static_cast<size_t>(selected) >= space.items.size())
-        return;
-    const std::wstring path = space.items[static_cast<size_t>(selected)].path;
-    if (command == menu_folder && !app.test && !path.empty()) {
-        const std::wstring argument = L"/select,\"" + path + L"\"";
-        ShellExecuteW(nullptr, L"open", L"explorer.exe", argument.c_str(), nullptr, SW_SHOWNORMAL);
-    }
-    if (command == menu_remove) {
-        app.persist(*this, [&](studio::Space& value) {
-            const auto found = std::find_if(value.items.begin(), value.items.end(),
-                                            [&](const studio::Item& item) { return item.path == path; });
-            if (found != value.items.end())
-                value.items.erase(found);
-        });
-        PostMessageW(app.control, studio::reload_message, 0, 0);
-    }
+    if (command == menu_paste || command == menu_link)
+        paste(command == menu_link);
+    if (command == menu_new)
+        key('N', true, true, false);
+    if (command == menu_refresh)
+        key(VK_F5, false, false, false);
 }
 LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
+    LRESULT result{};
+    if (studio::shell::menu_message(message, wparam, lparam, result))
+        return result;
     switch (message) {
+    case studio::folder_change:
+        studio::FolderWatch::receive(wparam, lparam);
+        if (!app.test) {
+            KillTimer(window, 3);
+            SetTimer(window, 3, 100, nullptr);
+        }
+        return 0;
+    case WM_CLIPBOARDUPDATE:
+        if (frame.cut.any() && cut_sequence != GetClipboardSequenceNumber()) {
+            frame.cut.reset();
+            render();
+        }
+        return 0;
+    case rename_done:
+        if (edit && reinterpret_cast<HWND>(lparam) == edit) {
+            busy = true;
+            end_rename(wparam != 0);
+            busy = false;
+        }
+        return 0;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        if (message == WM_SYSKEYDOWN && wparam != VK_RETURN)
+            break;
+        if (!busy && !edit && frame.progress >= .99f) {
+            busy = true;
+            if (wparam == VK_INSERT && GetKeyState(VK_SHIFT) < 0)
+                paste(false);
+            else
+                key(static_cast<UINT>(wparam), GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0,
+                    GetKeyState(VK_MENU) < 0);
+            busy = false;
+            if (!app.test && !edit && !tracking)
+                resume_hover();
+        }
+        return 0;
     case studio::icon_ready:
         if (!timer && frame.progress > 0)
             render();
         return 0;
     case WM_MOUSEACTIVATE:
-        return MA_NOACTIVATE;
+        return MA_ACTIVATE;
     case WM_NCHITTEST: {
         POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
         ScreenToClient(window, &point);
@@ -465,45 +704,86 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_MOUSELEAVE:
         leave();
         return 0;
-    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK: {
+        const int i = studio::item_at(space, frame, {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+        if (i >= 0 && !busy) {
+            if (!frame.selected[i])
+                select_at(i, false, false);
+            busy = true;
+            activate();
+            busy = false;
+        }
+        return 0;
+    }
+    case WM_LBUTTONDOWN: {
+        if (busy)
+            return 0;
+        focus_window();
         pressed = true;
-        moving = false;
-        press_screen = {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        pressed_item = studio::item_at(space, frame, press_screen);
+        moving = marquee = false;
+        press_local = press_screen = {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        pressed_item = studio::item_at(space, frame, press_local);
+        const bool ctrl = (wparam & MK_CONTROL) != 0, shift = (wparam & MK_SHIFT) != 0;
+        delay_select = pressed_item >= 0 && frame.selected[pressed_item] && !ctrl && !shift;
+        if (!delay_select)
+            select_at(pressed_item, ctrl, shift);
+        selection.before = frame.selected;
         ClientToScreen(window, &press_screen);
         origin = {space.x, space.y};
         SetCapture(window);
         return 0;
+    }
     case WM_LBUTTONUP:
         if (pressed) {
-            const bool did_move = moving;
             pressed = false;
-            ReleaseCapture();
-            if (did_move)
+            if (moving)
                 save_position();
-            else {
-                const int item = studio::item_at(space, frame, {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
-                if (!app.test && item >= 0 && item == pressed_item &&
-                    static_cast<size_t>(item) < space.items.size())
-                    studio::open_item(space.items[static_cast<size_t>(item)]);
-            }
+            else if (marquee) {
+                frame.marquee = {};
+                render();
+            } else if (delay_select)
+                select_at(pressed_item, false, false);
+            moving = marquee = false;
+            ReleaseCapture();
+            if (!app.test && !tracking)
+                resume_hover();
         }
-        moving = false;
         return 0;
     case WM_CAPTURECHANGED:
         if (pressed && moving)
             save_position();
-        pressed = false;
-        moving = false;
+        if (marquee) {
+            frame.marquee = {};
+            render();
+        }
+        pressed = moving = marquee = false;
         return 0;
-    case WM_CONTEXTMENU: {
-        POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        if (point.x == -1 && point.y == -1)
-            point = {space.x, space.y};
-        context(point);
+    case WM_RBUTTONDOWN:
+        focus_window();
+        return 0;
+    case WM_RBUTTONUP: {
+        POINT p{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        ClientToScreen(window, &p);
+        SendMessageW(window, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(window), MAKELPARAM(p.x, p.y));
         return 0;
     }
+    case WM_CONTEXTMENU:
+        if (!busy && !edit) {
+            busy = true;
+            context({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+            busy = false;
+            if (!app.test)
+                resume_hover();
+        }
+        return 0;
     case WM_TIMER:
+        if (wparam == 3) {
+            if (!busy && !edit && !target.active()) {
+                KillTimer(window, 3);
+                sync(false);
+            }
+            return 0;
+        }
         if (wparam == animation_timer && timer) {
             const auto now = Clock::now();
             const double elapsed = std::chrono::duration<double>(now - last_tick).count();
@@ -512,6 +792,8 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         } else if (wparam == leave_timer && grace) {
             KillTimer(window, leave_timer);
             grace = false;
+            if (busy || edit || pressed || target.active())
+                return 0;
             hovered = false;
             frame.hover = {-1, -1};
             motion.set_expanded(false);
@@ -545,42 +827,9 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         timer = grace = false;
         return 0;
     default:
-        return DefWindowProcW(window, message, wparam, lparam);
+        break;
     }
-}
-
-HRESULT DropTarget::DragEnter(IDataObject* data, DWORD, POINTL point, DWORD* effect) {
-    FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    accepted = data && data->QueryGetData(&format) == S_OK;
-    return DragOver(0, point, effect);
-}
-HRESULT DropTarget::DragOver(DWORD, POINTL point, DWORD* effect) {
-    POINT local{point.x, point.y};
-    ScreenToClient(widget.window, &local);
-    const bool inside = studio::inside(widget.frame, local);
-    if (accepted && inside)
-        widget.enter(local);
-    if (effect)
-        *effect = accepted && inside ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-    return S_OK;
-}
-HRESULT DropTarget::DragLeave() {
-    widget.leave();
-    return S_OK;
-}
-HRESULT DropTarget::Drop(IDataObject* data, DWORD, POINTL point, DWORD* effect) {
-    DragOver(0, point, effect);
-    if (!effect || *effect == DROPEFFECT_NONE)
-        return S_OK;
-    FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    STGMEDIUM medium{};
-    if (data && SUCCEEDED(data->GetData(&format, &medium))) {
-        widget.dropped(static_cast<HDROP>(medium.hGlobal));
-        ReleaseStgMedium(&medium);
-    } else
-        *effect = DROPEFFECT_NONE;
-    widget.leave();
-    return S_OK;
+    return DefWindowProcW(window, message, wparam, lparam);
 }
 
 bool App::initialize() {
@@ -592,6 +841,7 @@ bool App::initialize() {
     type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     if (!RegisterClassExW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return false;
+    type.style = CS_DBLCLKS;
     type.lpfnWndProc = widget_proc;
     type.lpszClassName = widget_class;
     if (!RegisterClassExW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
@@ -608,6 +858,13 @@ bool App::initialize() {
     return true;
 }
 void App::reload() {
+    // OLE, Shell menus and file operations dispatch nested window messages.
+    if (std::any_of(widgets.begin(), widgets.end(),
+                    [](const auto& w) { return w->busy || w->target.active() || w->edit; })) {
+        SetTimer(control, 4, 150, nullptr);
+        return;
+    }
+    KillTimer(control, 4);
     widgets.clear();
     if (!test)
         spaces = studio::load_spaces();
@@ -670,7 +927,7 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
     }
     if (app) {
-        if (message == studio::reload_message) {
+        if (message == studio::reload_message || (message == WM_TIMER && wparam == 4)) {
             app->reload();
             return 0;
         }
@@ -728,6 +985,9 @@ int test_desktop(HINSTANCE instance) {
             !GetWindowRect(widget->window, &r) || r.left != widget->frame.backdrop.left ||
             r.top != widget->frame.backdrop.top)
             return 43;
+        // Check real Explorer child window registration without creating a user folder.
+        if (!widget->target.attach(widget->window, []() -> studio::Space* { return nullptr; }, [] {}))
+            return 45;
         widget->enter({widget->frame.side / 2, widget->frame.side / 2});
         widget->advance(2.);
         if (!widget->composed || widget->frames < 3 || widget->timer)
@@ -785,6 +1045,40 @@ int test_runtime(HINSTANCE instance) {
     SendMessageW(widget.window, WM_TIMER, animation_timer, 0);
     if (widget.frames != open_frames || other.frames != other_frames || other.timer)
         return 8;
+    if (!(GetClassLongPtrW(widget.window, GCL_STYLE) & CS_DBLCLKS))
+        return 50;
+    SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, center);
+    SendMessageW(widget.window, WM_LBUTTONUP, 0, center);
+    if (!widget.frame.selected[0] || widget.activations || other.frame.selected.any())
+        return 51;
+    SendMessageW(widget.window, WM_LBUTTONDBLCLK, MK_LBUTTON, center);
+    SendMessageW(widget.window, WM_LBUTTONUP, 0, center);
+    if (widget.activations != 1)
+        return 52;
+    SendMessageW(widget.window, WM_KEYDOWN, VK_RETURN, 0);
+    if (widget.activations != 2)
+        return 53;
+    SendMessageW(widget.window, WM_KEYDOWN, VK_ESCAPE, 0);
+    if (widget.frame.selected.any())
+        return 54;
+    studio::Selection selection;
+    studio::Frame sample{800, 1.f};
+    selection.select(sample, 1);
+    selection.select(sample, 4, true);
+    if (sample.selected.count() != 2 || !sample.selected[1] || !sample.selected[4])
+        return 55;
+    selection.select(sample, 7, false, true);
+    if (sample.selected.count() != 4 || !sample.selected[4] || !sample.selected[7])
+        return 56;
+    selection.navigate(sample, VK_UP, 9, false, false);
+    if (sample.selected.count() != 1 || !sample.selected[4])
+        return 57;
+    selection.rectangle(sample, 9, {140, 180}, {475, 300});
+    if (sample.selected.count() != 2 || !sample.selected[0] || !sample.selected[1])
+        return 58;
+    selection.all(sample, 9);
+    if (sample.selected.count() != 9)
+        return 59;
     RECT bounds{};
     GetWindowRect(widget.window, &bounds);
     const LRESULT outside =

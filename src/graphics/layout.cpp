@@ -46,7 +46,7 @@ int item_at(const Space& s, const Frame& f, POINT p) {
     for (int i = 0; i < n; ++i) {
         const auto [x, y, k] = water::slot(n, i);
         const float dx = p.x * 800.f / f.side - x, dy = p.y * 800.f / f.side - y;
-        if (std::abs(dx) < 80 * k && dy >= -54 * k && dy <= 85 * k)
+        if (std::abs(dx) < 83 * k && dy >= -54 * k && dy <= 98 * k)
             return i;
     }
     return -1;

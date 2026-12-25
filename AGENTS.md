@@ -1,5 +1,7 @@
 # Widget Studio
 
+Use English for source identifiers, source comments, developer-facing messages, Visual Studio filters and all new Git commit messages. Keep the user interface in Russian. Do not rewrite existing commit history.
+
 Работаем над нативной студией виджетов рабочего стола Windows. Первый виджет «Капля» раскрывает пространство с файлами и ярлыками. Качество изображения, отзывчивость и расход ресурсов имеют равный приоритет.
 
 Перед задачей прочитай применимые правила по ссылкам. Codex и Cursor используют одни и те же файлы. Повторно читать неизменившиеся материалы в рамках сессии не требуется.

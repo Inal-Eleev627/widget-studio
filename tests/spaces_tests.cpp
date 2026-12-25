@@ -6,9 +6,12 @@
 namespace {
 int failures = 0;
 void check(bool value, const char* message) {
-    if (!value) { std::cerr << message << '\n'; ++failures; }
+    if (!value) {
+        std::cerr << message << '\n';
+        ++failures;
+    }
 }
-}
+} // namespace
 int main() {
     auto spaces = studio::defaults();
     check(spaces.size() == 3, "three defaults");
@@ -19,10 +22,13 @@ int main() {
         check(item.sample == i && item.path.empty(), "safe sample");
         check(!studio::open_item(item), "samples cannot launch");
     }
-    auto directory = std::filesystem::temp_directory_path() / (L"WidgetStudioTests-" + std::to_wstring(GetCurrentProcessId()));
+    auto directory = std::filesystem::temp_directory_path() /
+                     (L"WidgetStudioTests-" + std::to_wstring(GetCurrentProcessId()));
     std::filesystem::create_directories(directory);
     const auto config = directory / L"spaces.ini";
     check(studio::load_spaces(config).size() == 3, "missing config defaults");
+    check(studio::save_spaces({}, config) && studio::load_spaces(config).empty(),
+          "deleting the last space persists");
     spaces[0].name = L"  Тест 漢字 = [\"цитата\"]  ";
     spaces[0].size = 220;
     spaces[0].x = -2048;
@@ -30,12 +36,17 @@ int main() {
     spaces[0].visible = false;
     check(studio::save_spaces(spaces, config), "save");
     auto restored = studio::load_spaces(config);
-    check(restored[0].name == spaces[0].name && restored[0].size == 220 && restored[0].x == -2048 && !restored[0].visible, "round trip");
+    check(restored[0].name == spaces[0].name && restored[0].size == 220 && restored[0].x == -2048 &&
+              !restored[0].visible,
+          "round trip");
     spaces[0].size = 221;
     check(!studio::save_spaces(spaces, config), "reject invalid size");
     check(studio::load_spaces(config)[0].size == 220, "failed save preserves existing");
     const auto file = directory / L"пример.txt";
-    { std::ofstream output(file); output << "user data"; }
+    {
+        std::ofstream output(file);
+        output << "user data";
+    }
     auto space = studio::defaults()[0];
     check(!studio::add_file(space, L"https://example.com"), "reject URL");
     check(!studio::add_file(space, (directory / L"missing").wstring()), "reject missing target");
@@ -47,7 +58,45 @@ int main() {
     check(std::filesystem::exists(file), "preserve user target");
     check(studio::save_spaces({space}, config), "save real targets");
     restored = studio::load_spaces(config);
-    check(restored.size() == 1 && restored[0].items.size() == 2 && restored[0].items[0].path == file.wstring(), "restore real targets");
+    check(restored.size() == 1 && restored[0].items.size() == 2 &&
+              restored[0].items[0].path == file.wstring(),
+          "restore real targets");
+    check(restored.front().id == space.id, "stable identity");
+    check(WritePrivateProfileStringW(L"space.0", L"id", nullptr, config.c_str()) != FALSE,
+          "simulate version one without id");
+    auto legacy = studio::load_spaces(config);
+    check(legacy[0].id == studio::load_spaces(config)[0].id && std::filesystem::exists(file),
+          "migration is stable and non-destructive");
+    auto& migrated = legacy.front();
+    check(studio::ensure_folder(migrated, config), "create storage");
+    const auto folder = studio::space_folder(migrated, config);
+    const auto url = folder / L"Battlerite.url";
+    {
+        std::ofstream stream(url);
+        stream << "[InternetShortcut]\r\nURL=https://example.invalid/\r\n";
+    }
+    check(studio::refresh_folder(migrated, config) && migrated.items.size() == 3, "discover a new disk item");
+    check(migrated.items.back().name == L"Battlerite" &&
+              studio::managed_item(migrated, migrated.items.back(), config),
+          "Windows URL caption");
+    check(!studio::managed_item(migrated, migrated.items.front(), config), "legacy item remains external");
+    migrated.name = L"Renamed";
+    check(studio::save_spaces(legacy, config) &&
+              studio::space_folder(studio::load_spaces(config)[0], config) == folder,
+          "rename keeps directory");
+    auto copy = migrated;
+    copy.id = studio::new_space_id();
+    check(studio::space_folder(copy, config) != folder, "independent directories");
+    copy.id = L"../escape";
+    check(!studio::ensure_folder(copy, config) && !studio::save_spaces({copy}, config),
+          "reject unsafe directory id");
+    std::filesystem::rename(url, folder / L"Launch.url");
+    check(studio::refresh_folder(migrated, config) && migrated.items.back().name == L"Launch",
+          "rename reflected");
+    std::filesystem::remove(folder / L"Launch.url");
+    check(studio::refresh_folder(migrated, config) && migrated.items.size() == 2,
+          "remove stale disk entries");
+    check(!studio::refresh_folder(migrated, config), "unchanged directory requires no redraw");
     space.name = L"invalid\nname";
     check(!studio::save_spaces({space}, config), "reject multiline values");
     WNDCLASSW runtimeClass{};
@@ -55,17 +104,21 @@ int main() {
     runtimeClass.hInstance = GetModuleHandleW(nullptr);
     runtimeClass.lpszClassName = studio::runtime_class;
     check(RegisterClassW(&runtimeClass) != 0, "register runtime control");
-    const HWND runtime = CreateWindowExW(0, studio::runtime_class, L"", 0, 0, 0, 0, 0, nullptr, nullptr, runtimeClass.hInstance, nullptr);
+    const HWND runtime = CreateWindowExW(0, studio::runtime_class, L"", 0, 0, 0, 0, 0, nullptr, nullptr,
+                                         runtimeClass.hInstance, nullptr);
     check(runtime != nullptr && studio::launch_peer(true), "notify existing hidden runtime");
     MSG message{};
-    check(PeekMessageW(&message, runtime, studio::reload_message, studio::reload_message, PM_REMOVE) != FALSE, "runtime receives reload");
+    check(PeekMessageW(&message, runtime, studio::reload_message, studio::reload_message, PM_REMOVE) != FALSE,
+          "runtime receives reload");
     DestroyWindow(runtime);
     UnregisterClassW(studio::runtime_class, runtimeClass.hInstance);
     runtimeClass.lpszClassName = studio::studio_class;
     check(RegisterClassW(&runtimeClass) != 0, "register editor control");
-    const HWND editor = CreateWindowExW(0, studio::studio_class, L"", 0, 0, 0, 0, 0, nullptr, nullptr, runtimeClass.hInstance, nullptr);
+    const HWND editor = CreateWindowExW(0, studio::studio_class, L"", 0, 0, 0, 0, 0, nullptr, nullptr,
+                                        runtimeClass.hInstance, nullptr);
     check(editor != nullptr && studio::launch_peer(false), "notify existing editor");
-    check(PeekMessageW(&message, editor, studio::raise_message, studio::raise_message, PM_REMOVE) != FALSE, "editor receives raise");
+    check(PeekMessageW(&message, editor, studio::raise_message, studio::raise_message, PM_REMOVE) != FALSE,
+          "editor receives raise");
     DestroyWindow(editor);
     UnregisterClassW(studio::studio_class, runtimeClass.hInstance);
     studio::Spaces tooMany(static_cast<std::size_t>(studio::max_spaces + 1));
@@ -73,7 +126,10 @@ int main() {
     spaces = studio::defaults();
     spaces[0].items.resize(studio::max_items + 1);
     check(!studio::save_spaces(spaces, config), "item limit");
-    { std::ofstream output(config, std::ios::trunc); output << "malformed"; }
+    {
+        std::ofstream output(config, std::ios::trunc);
+        output << "malformed";
+    }
     check(studio::load_spaces(config)[0].items.size() == 9, "corrupt config fallback");
     std::filesystem::remove_all(directory);
     return failures == 0 ? 0 : 1;

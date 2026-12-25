@@ -4,28 +4,36 @@
 #include <filesystem>
 
 namespace studio {
+std::wstring new_space_id();
 struct Item {
     std::wstring name;
     std::wstring path; // empty only for preview samples
-    int sample = -1; // 0..8 = artwork for the starter set
+    int sample = -1;   // 0..8 = artwork for the starter set
+    bool operator==(const Item&) const = default;
 };
 struct Space {
     std::wstring name = L"Студия";
     std::vector<Item> items;
-    int x = -1, y = -1; // center in screen pixels, pair (-1,-1) means auto-place
-    int size = 144; // collapsed diameter in DIPs 80..220
-    int tint = 0; // 0 blue, 1 lilac, 2 peach, 3 mint, 4 pink
+    int x = -1, y = -1;    // center in screen pixels, pair (-1,-1) means auto-place
+    int size = 144;        // collapsed diameter in DIPs 80..220
+    int tint = 0;          // 0 blue, 1 lilac, 2 peach, 3 mint, 4 pink
     int transparency = 65; // 0..100
-    int blur = 18; // 0..36
-    int duration = 840; // 300..1600 ms
+    int blur = 18;         // 0..36
+    int duration = 840;    // 300..1600 ms
     bool ripple = true;
     bool visible = true;
+    std::wstring id = new_space_id();
 };
 using Spaces = std::vector<Space>;
 inline constexpr int max_items = 36;
 inline constexpr int max_spaces = 16;
 Spaces defaults();
 std::filesystem::path config_path();
+std::filesystem::path space_folder(const Space& space, const std::filesystem::path& config = config_path());
+bool ensure_folder(const Space& space, const std::filesystem::path& config = config_path());
+bool managed_item(const Space& space, const Item& item, const std::filesystem::path& config = config_path());
+bool refresh_folder(Space& space, const std::filesystem::path& config = config_path());
+std::wstring display_name(const std::filesystem::path& path);
 Spaces load_spaces(const std::filesystem::path& path = config_path());
 bool save_spaces(const Spaces& spaces, const std::filesystem::path& path = config_path());
 bool add_file(Space& space, const std::wstring& path);
@@ -35,4 +43,4 @@ inline constexpr wchar_t runtime_class[] = L"WidgetStudio.Runtime.Control";
 inline constexpr wchar_t studio_class[] = L"WidgetStudio.Editor";
 inline constexpr unsigned reload_message = 0x8000 + 74; // posted to top-level control window after save
 inline constexpr unsigned raise_message = 0x8000 + 75;
-}
+} // namespace studio

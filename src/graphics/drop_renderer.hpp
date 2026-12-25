@@ -2,6 +2,7 @@
 #include "core/spaces.hpp"
 #include <windows.h>
 #include <memory>
+#include <bitset>
 
 namespace studio {
 inline constexpr UINT icon_ready = WM_APP + 76;
@@ -14,6 +15,9 @@ struct Frame {
     float ripple = 1; // 0..1 normalized lifetime, 1 means none
     RECT backdrop = {}; // corresponding screen rect for desktop sampling, empty = preview
     HWND notify = nullptr;
+    std::bitset<max_items> selected{};
+    std::bitset<max_items> cut{};
+    RECT marquee{};
 };
 class Renderer {
 public:
