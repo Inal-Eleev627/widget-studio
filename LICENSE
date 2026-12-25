@@ -1,0 +1,85 @@
+Widget Studio License 1.0
+Copyright (c) 2026 inal.eleev and the Widget Studio contributors
+
+1. Scope and permission
+
+This license covers the Widget Studio code, assets, documentation and
+builds supplied under it (the Software). It also covers modifications
+and other works derived from the Software (forks). Separately licensed
+material retains its own terms. Your files, settings and other user data
+remain yours.
+
+Each copyright holder grants you a worldwide, royalty-free, nonexclusive
+license for the duration of their copyright, subject to the terms below.
+You may run, study, copy, clone, modify, build, fork and redistribute the
+Software, submit pull requests and exercise the same rights over forks.
+Exercising a right granted by this license means you accept its terms.
+Nothing here limits rights you already have under applicable law.
+
+2. Personal and internal use
+
+Individuals and organizations, including for-profit companies, may use
+the Software and forks for their own work. A company may install them on
+staff devices and pay employees or contractors to develop, test and
+maintain them for its own internal use. The public source requirements
+in section 3 apply equally to internal forks.
+
+3. Public source for every fork
+
+Keep every hosted fork in a public version control repository from the
+time you create it. Publish the complete source of each modified version
+in such a repository before you share it, distribute it, or put it into
+use, even within your organization. This applies to forks of forks.
+
+You may keep local clones and local edits private while developing and
+testing changes. This exception ends when you host a fork, share the
+changes or use a modified version outside development and testing.
+Running an unchanged copy requires no new repository.
+
+Anyone must be able to read and download the source without payment,
+registration or approval. Include the changes, assets, build scripts and
+instructions needed to build and modify that version. Identify any
+external dependencies and how to obtain them. Keep credentials, private
+settings and user data out of the source.
+
+Keep the source for each shared or deployed version publicly accessible
+in the repository history. When you share or deploy a build of a fork,
+include a link to the exact public source revision used to build it.
+Giving source only to recipients of a build does not satisfy this
+requirement.
+
+4. No monetization
+
+You may distribute the Software and forks free of charge. You may not
+monetize either directly or indirectly. This includes selling or renting
+copies, charging for access, features, updates or licenses, earning
+advertising or subscription revenue from the Software or a fork, and
+bundling either with a paid product or service. This restriction does
+not prevent the internal use allowed in section 2.
+
+5. Redistribution and contributions
+
+License each fork as a whole under this same license. Include this text
+and preserve copyright and attribution notices in source and binary
+distributions. Identify modified versions and describe your changes.
+Do not impose additional terms or technical restrictions that limit
+anyone's rights under this license.
+
+When you submit a contribution for inclusion in the Software, you retain
+your copyright and license your contribution under these terms. You must
+have the right to do so. This license grants no patent or trademark
+rights or permission to claim endorsement by the authors.
+
+6. Termination
+
+If you breach these terms, your rights under this license end
+automatically. This does not terminate the rights of other recipients
+who comply with the license.
+
+7. Warranty and liability
+
+The Software comes as is. To the extent applicable law permits, the
+copyright holders disclaim all warranties, including merchantability,
+fitness for a particular purpose and noninfringement. To the same extent,
+they accept no liability for damages arising from use or distribution
+of the Software, including loss of data or interruption of business.

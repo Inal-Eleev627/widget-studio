@@ -1,17 +1,17 @@
 # Widget Studio
 
-Group files, folders, and shortcuts into **spaces** on your Windows desktop. Hover over a **Drop** to open the space. Move away and the icons fold back into a drop of water.
+Group files, folders, and shortcuts into **spaces** on your Windows desktop. Hover over a drop to see its contents. Move the pointer away and the icons fold back into a drop of water.
 
 ![The Design space expands under the pointer, reveals eight items, and collapses when the pointer leaves](docs/media/drop.gif)
 
-[Quick start](#quick-start) · [Folder conversion](#folder-conversion) · [Customization](#customize-a-drop) · [Controls](#controls) · [Build from source](#build-from-source) · [Benchmarks](#benchmarks)
+[Quick start](#quick-start) · [Folder conversion](#folder-conversion) · [Customization](#customize-a-drop) · [Controls](#controls) · [Build from source](#build-from-source) · [Benchmarks](#benchmarks) · [License](#license)
 
 ## Quick start
 
-1. On **Windows x64**, extract the complete ZIP or [build from source](#build-from-source). Keep `WidgetStudio.exe`, `WidgetRuntime.exe`, and the `assets` folder together.
-2. Run `WidgetStudio.exe`. Select **EN** or **RU** next to **Help** to switch languages immediately. The choice persists across sessions.
-3. Choose **Add widget** under **Spaces**. Press **F2** to name the space. Select **Simulate** and hover over the preview to try it without changing your desktop.
-4. Click **Apply** or press **Ctrl+S**. Hover over the new drop on your desktop and drag files into it. The first real file replaces any sample icons.
+1. On **Windows x64**, extract the full application package. If you cloned the repository or downloaded its source ZIP, [build from source](#build-from-source) first.
+2. Keep `WidgetStudio.exe`, `WidgetRuntime.exe`, and the `assets` folder together. Run `WidgetStudio.exe`. Select **EN** or **RU** next to **Help** to switch languages immediately. Studio remembers your choice.
+3. Select a space or choose **Add widget** under **Spaces**. Press **F2** to name it. Select **Simulate** and hover over the preview to try it without changing your desktop.
+4. Click **Apply** or press **Ctrl+S**. Hover over the drop on your desktop and drag files into it. The first real file replaces any sample icons.
 
 Close the editor when you’re done. `WidgetRuntime.exe` keeps your spaces running. Double-click the tray icon to reopen Studio or choose **Exit widgets** from its menu to stop them. You can also run `WidgetRuntime.exe` directly to start saved spaces.
 
@@ -94,7 +94,11 @@ Explorer normally moves files within a volume and copies them across volumes. Wh
 | Cancel a drag or clear selection | Esc |
 | Refresh contents | F5 |
 
-In **Studio**, use **Up** and **Down** to select a space, **Page Up** and **Page Down** to move eight rows, or **Home** and **End** to jump to either end. Use **F1** for help, **F2** to rename, **Ctrl+D** to duplicate, **Delete** to remove a space, **Shift+F10** for its menu, and **Ctrl+S** to apply changes.
+### In Studio
+
+- **Navigate.** Use **Up** and **Down** to select a space, **Page Up** and **Page Down** to move eight rows, or **Home** and **End** to jump to either end.
+- **Manage a space.** Press **F2** to rename, **Ctrl+D** to duplicate, **Delete** to remove the widget, or **Shift+F10** for its menu.
+- **Save or get help.** Press **Ctrl+S** to apply changes or **F1** for help.
 
 ## Large collections
 
@@ -102,7 +106,7 @@ Studio has no fixed limit on the number of spaces or items per space. Scroll to 
 
 The runtime requests icons only for visible items. It cancels obsolete requests as you scroll and keeps recently used icons in a bounded cache. Collapsing a drop shrinks its composition surface. Hiding it releases the window and its graphics resources. Applying changes keeps unaffected windows, their selection, and their scroll position.
 
-Large folders still need memory for names, paths, and sorting. Each visible space uses Windows window and graphics resources. Hide spaces you rarely use to reduce the desktop workload.
+Large folders still need memory for names, paths, and sorting. Each visible space has its own window and graphics resources. Hide spaces you rarely use to reduce the desktop workload.
 
 ## Updates and removal
 
@@ -112,7 +116,7 @@ Large folders still need memory for names, paths, and sorting. Each visible spac
 
 ## Build from source
 
-Use Visual Studio with **Desktop development with C++**, the Windows SDK with `fxc.exe`, and CMake 3.24 or newer. Run these commands in PowerShell from the repository root with a Visual Studio generator.
+Install **Desktop development with C++** and a Windows SDK that includes `fxc.exe` through Visual Studio Installer. Use CMake 3.24 or newer with a generator for your Visual Studio version. Run these commands in PowerShell 7 from the repository root.
 
 ```powershell
 cmake --preset windows-x64
@@ -122,7 +126,9 @@ cmake --install out/windows-x64 --config Release --prefix out/WidgetStudio
 & .\out\WidgetStudio\WidgetStudio.exe
 ```
 
-For a debug build, use the `debug` build and test presets and install with `--config Debug`.
+The install step puts both executables, the assets, the English and Russian quick start guides, and [LICENSE](LICENSE) in `out/WidgetStudio/`. For a debug build, use the `debug` build and test presets and install with `--config Debug`.
+
+If CTest still launches Windows PowerShell for `benchmarks.reports` after you install PowerShell 7, run `cmake --preset windows-x64 -Ubench_shell` to refresh the cached path.
 
 ### Additional checks
 
@@ -139,22 +145,21 @@ The desktop test checks hidden widgets under Explorer. The idle test measures tw
 
 ## Benchmarks
 
-After running the benchmarks, open your local reports from the repository root in PowerShell 7.
+Use a Git checkout and an interactive Windows session. From the repository root, run a Release benchmark and open the offline charts in PowerShell 7.
 
 ```powershell
-.\benchmarks\view.ps1 -Open
+.\benchmarks\run.ps1 -Open
 ```
 
-Run new measurements from the repository root in an interactive Windows session.
+To compare against 0.6.1, make sure your checkout includes commit `14ac4c7`. The command below also tests large collections on the current build and measures 60 seconds of idle time per version.
 
 ```powershell
-.\benchmarks\run.ps1
 .\benchmarks\run.ps1 -CompareBaseline -Stress -Idle -Open
 ```
 
-The first command measures the current Release build. The second also builds 0.6.1 from local Git history, tests large collections and measures 60 seconds of idle time per version.
+Each run writes one JSON file per build to `benchmarks/results/` and refreshes the offline `index.html`. The filename combines the product version and full Git commit. A successful rerun replaces the complete report for that key.
 
-Each run writes one JSON file per build to `benchmarks/results/` and refreshes the offline `index.html`. The filename combines the product version and full Git commit. A successful rerun replaces the complete report for that key. Select two builds to compare their medians, p95, resource use and idle behavior. See the [benchmark guide and measured results](benchmarks/README.md).
+Run `.\benchmarks\view.ps1 -Open` to reopen saved reports. Select two builds to compare median and p95 timings, resource use, and idle behavior. See the [benchmark guide and measured results](benchmarks/README.md).
 
 ## Project layout
 
@@ -176,3 +181,14 @@ The editor and runtime share a C++20 renderer built on Direct3D 11, Direct2D, an
 For a bug report, include the Windows version, display scaling, widget settings, and steps to reproduce. For a file transfer issue, mention whether the source and destination share a volume. Remove personal paths and filenames from screenshots.
 
 For a code change, add a regression test where applicable and run the Release and Debug test suites. See the [development guidelines](AGENTS.md) and [performance checks](docs/performance.md) in Russian.
+
+Submit a pull request from a public fork. You keep copyright in your contributions and license them under the same terms as the project.
+
+## License
+
+Widget Studio is source-available under the [Widget Studio License 1.0](LICENSE).
+
+- **Personal and company use.** You can run Widget Studio at home or at work, including inside a for-profit company. You do not need to publish your files or settings.
+- **Public forks.** You can clone, modify, build, and share the app for free. Keep every hosted fork public under the same license. Local development and testing can stay private.
+- **Modified builds.** Before sharing or deploying a modified version, even internally, publish its complete source and build instructions. Include a link to the exact public revision with the build.
+- **No monetization.** You cannot sell the app or a fork, charge for features or access, earn ad revenue from it, or bundle it with a paid product or service.

@@ -49,7 +49,7 @@ if(WIN32)
     add_subdirectory(src/studio)
     install(TARGETS WidgetStudio WidgetRuntime RUNTIME DESTINATION .)
     install(DIRECTORY assets DESTINATION .)
-    install(FILES docs/QUICKSTART.txt docs/QUICKSTART.en.txt DESTINATION .)
+    install(FILES LICENSE docs/QUICKSTART.txt docs/QUICKSTART.en.txt DESTINATION .)
 endif()
 
 if(BUILD_TESTING)
