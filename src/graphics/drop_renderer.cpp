@@ -1,0 +1,430 @@
+#include "drop_renderer.hpp"
+#include "layout.hpp"
+#include "lights.hpp"
+#include "contour.hpp"
+#include <d3d11.h>
+#include <d2d1_1.h>
+#include <dwrite.h>
+#include <shellapi.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <stdexcept>
+#include <unordered_map>
+#include "drop_vs.h"
+#include "drop_ps.h"
+
+using Microsoft::WRL::ComPtr;
+namespace studio {
+namespace {
+void require(HRESULT hr) {
+    if (FAILED(hr))
+        throw hr;
+}
+struct Apartment {
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    ~Apartment() {
+        if (SUCCEEDED(hr))
+            CoUninitialize();
+    }
+};
+std::filesystem::path assets() {
+    wchar_t file[32768]{};
+    GetModuleFileNameW(nullptr, file, 32768);
+    return std::filesystem::path(file).parent_path() / L"assets";
+}
+float smooth(float begin, float end, float x) {
+    float q = std::clamp((x - begin) / (end - begin), 0.f, 1.f);
+    return q * q * (3 - 2 * q);
+}
+struct Vec4 {
+    float x = 0, y = 0, z = 0, w = 0;
+};
+struct Blob {
+    Vec4 box, shade;
+};
+struct Params {
+    Vec4 state, pointer, accent, mapping;
+    Blob lights[9];
+};
+struct Pose {
+    float x, y, scale, opacity, angle;
+};
+Pose pose(int i, int n, float t) {
+    auto [x, y, k] = water::slot(n, i);
+    auto a = water::pigments[i % 9];
+    const float u = smooth(.04f + .019f * ((i * 5) % 9), .77f + .018f * ((i * 5) % 9), t);
+    const float arc = std::sin(u * 3.141593f), turn = arc * (.49f + .07f * (i % 5));
+    const float px = std::lerp(a.x, x - 400, u), py = std::lerp(a.y, y - 400, u);
+    return {400 + px * std::cos(turn) - py * std::sin(turn), 400 + py * std::cos(turn) + px * std::sin(turn),
+            std::lerp(.24f, k, u), smooth(.39f, .94f, u), (1 - u) * a.angle + .45f * arc};
+}
+struct Image {
+    UINT w = 0, h = 0;
+    std::vector<BYTE> pixels;
+};
+Image decode(IWICImagingFactory* codec, IWICBitmapSource* src, UINT limit = 2048) {
+    UINT w, h;
+    require(src->GetSize(&w, &h));
+    ComPtr<IWICBitmapScaler> scaler;
+    if (std::max(w, h) > limit) {
+        UINT longest = std::max(w, h);
+        w = std::max(1u, w * limit / longest);
+        h = std::max(1u, h * limit / longest);
+        require(codec->CreateBitmapScaler(&scaler));
+        require(scaler->Initialize(src, w, h, WICBitmapInterpolationModeLinear));
+        src = scaler.Get();
+    }
+    ComPtr<IWICFormatConverter> convert;
+    require(codec->CreateFormatConverter(&convert));
+    require(convert->Initialize(src, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                WICBitmapPaletteTypeCustom));
+    Image result{w, h, std::vector<BYTE>(w * h * 4)};
+    require(convert->CopyPixels(nullptr, w * 4, w * h * 4, result.pixels.data()));
+    return result;
+}
+} // namespace
+
+struct Renderer::Impl {
+    Apartment apartment;
+    ComPtr<IWICImagingFactory> codec;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11VertexShader> vertex;
+    ComPtr<ID3D11PixelShader> pixel;
+    ComPtr<ID3D11Buffer> constants;
+    ComPtr<ID3D11SamplerState> sampler;
+    ComPtr<ID3D11ShaderResourceView> lut, scene;
+    ComPtr<ID3D11Texture2D> target, stage;
+    ComPtr<ID3D11RenderTargetView> view;
+    ComPtr<ID2D1DeviceContext> canvas;
+    ComPtr<ID2D1Bitmap1> surface;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    ComPtr<IDWriteFactory> write;
+    ComPtr<IDWriteTextFormat> title, label, empty;
+    ComPtr<ID2D1Bitmap> samples;
+    std::unordered_map<std::wstring, ComPtr<ID2D1Bitmap>> icons;
+    int side = 0;
+    bool desktop = false;
+    float aspect = 1;
+
+    Image read(const std::filesystem::path& path, UINT limit = 2048) {
+        ComPtr<IWICBitmapDecoder> file;
+        require(codec->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                 WICDecodeMetadataCacheOnDemand, &file));
+        ComPtr<IWICBitmapFrameDecode> frame;
+        require(file->GetFrame(0, &frame));
+        return decode(codec.Get(), frame.Get(), limit);
+    }
+    ComPtr<ID2D1Bitmap> bitmap(const Image& img) {
+        ComPtr<ID2D1Bitmap> result;
+        auto bp = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        require(canvas->CreateBitmap(D2D1::SizeU(img.w, img.h), img.pixels.data(), 4 * img.w, &bp, &result));
+        return result;
+    }
+    ComPtr<ID3D11ShaderResourceView> texture(UINT w, UINT h, DXGI_FORMAT format, const void* ptr,
+                                             UINT pitch) {
+        D3D11_TEXTURE2D_DESC cfg{};
+        cfg.Width = w;
+        cfg.Height = h;
+        cfg.MipLevels = cfg.ArraySize = cfg.SampleDesc.Count = 1;
+        cfg.Format = format;
+        cfg.Usage = D3D11_USAGE_IMMUTABLE;
+        cfg.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA data{ptr, pitch, 0};
+        ComPtr<ID3D11Texture2D> tex;
+        ComPtr<ID3D11ShaderResourceView> resource;
+        require(device->CreateTexture2D(&cfg, &data, &tex));
+        require(device->CreateShaderResourceView(tex.Get(), nullptr, &resource));
+        return resource;
+    }
+    void background(bool useDesktop) {
+        if (scene && useDesktop == desktop)
+            return;
+        Image img;
+        if (useDesktop) {
+            wchar_t path[32768]{};
+            if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, 32768, path, 0) && path[0]) {
+                try {
+                    img = read(path, 1024);
+                } catch (HRESULT) {
+                }
+            }
+        }
+        if (!img.w)
+            img = read(assets() / L"lake.png", 1024);
+        aspect = static_cast<float>(img.w) / img.h;
+        desktop = useDesktop;
+        scene = texture(img.w, img.h, DXGI_FORMAT_B8G8R8A8_UNORM, img.pixels.data(), img.w * 4);
+    }
+    void resize(int size) {
+        if (side == size)
+            return;
+        canvas->SetTarget(nullptr);
+        surface.Reset();
+        view.Reset();
+        target.Reset();
+        stage.Reset();
+        D3D11_TEXTURE2D_DESC cfg{};
+        cfg.Width = cfg.Height = static_cast<UINT>(size);
+        cfg.MipLevels = cfg.ArraySize = cfg.SampleDesc.Count = 1;
+        cfg.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        cfg.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        require(device->CreateTexture2D(&cfg, nullptr, &target));
+        require(device->CreateRenderTargetView(target.Get(), nullptr, &view));
+        cfg.Usage = D3D11_USAGE_STAGING;
+        cfg.BindFlags = 0;
+        cfg.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        require(device->CreateTexture2D(&cfg, nullptr, &stage));
+        ComPtr<IDXGISurface> dx;
+        require(target.As(&dx));
+        auto bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                          D2D1::PixelFormat(cfg.Format, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        require(canvas->CreateBitmapFromDxgiSurface(dx.Get(), &bp, &surface));
+        canvas->SetTarget(surface.Get());
+        side = size;
+    }
+    ComPtr<IDWriteTextFormat> format(float size, DWRITE_FONT_WEIGHT weight) {
+        ComPtr<IDWriteTextFormat> style;
+        require(write->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                        DWRITE_FONT_STRETCH_NORMAL, size, L"ru-RU", &style));
+        style->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        style->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        style->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        ComPtr<IDWriteInlineObject> dots;
+        require(write->CreateEllipsisTrimmingSign(style.Get(), &dots));
+        DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        style->SetTrimming(&trimming, dots.Get());
+        return style;
+    }
+    Impl() {
+        require(
+            CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&codec)));
+        constexpr D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+        auto create = [&](D3D_DRIVER_TYPE type) {
+            return D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &level, 1,
+                                     D3D11_SDK_VERSION, &device, nullptr, &context);
+        };
+        if (FAILED(create(D3D_DRIVER_TYPE_HARDWARE)))
+            require(create(D3D_DRIVER_TYPE_WARP));
+        require(device->CreateVertexShader(drop_vs, sizeof(drop_vs), nullptr, &vertex));
+        require(device->CreatePixelShader(drop_ps, sizeof(drop_ps), nullptr, &pixel));
+        D3D11_BUFFER_DESC cb{};
+        cb.ByteWidth = sizeof(Params);
+        cb.Usage = D3D11_USAGE_DYNAMIC;
+        cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        cb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        require(device->CreateBuffer(&cb, nullptr, &constants));
+        D3D11_SAMPLER_DESC ss{};
+        ss.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+        ss.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+        ss.AddressV = ss.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        ss.MaxLOD = 0;
+        ss.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        require(device->CreateSamplerState(&ss, &sampler));
+        auto colors = std::make_unique<Vec4[]>(128 * 96);
+        std::ifstream in(assets() / L"water.lut", std::ios::binary);
+        if (!in.read(reinterpret_cast<char*>(colors.get()), 128 * 96 * sizeof(Vec4)))
+            throw E_FAIL;
+        for (int i = 0; i < 128; ++i) {
+            colors[i].w = water::rest[i];
+            colors[48 * 128 + i].w = water::open[i];
+        }
+        lut = texture(128, 96, DXGI_FORMAT_R32G32B32A32_FLOAT, colors.get(), 128 * sizeof(Vec4));
+        ComPtr<IDXGIDevice> dxgi;
+        require(device.As(&dxgi));
+        require(D2D1CreateDeviceContextForDxgiDevice(dxgi.Get()));
+        require(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                    reinterpret_cast<IUnknown**>(write.GetAddressOf())));
+        title = format(39.f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        label = format(20.f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        empty = format(24.f, DWRITE_FONT_WEIGHT_NORMAL);
+        require(canvas->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush));
+        canvas->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        samples = bitmap(read(assets() / L"samples.png"));
+    }
+    HRESULT D2D1CreateDeviceContextForDxgiDevice(IDXGIDevice* dxgi) {
+        ComPtr<ID2D1Device> d2d;
+        require(D2D1CreateDevice(dxgi, nullptr, &d2d));
+        return d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &canvas);
+    }
+    ID2D1Bitmap* icon(const std::wstring& path) {
+        auto it = icons.find(path);
+        if (it != icons.end())
+            return it->second.Get();
+        if (icons.size() >= max_items * max_spaces)
+            icons.clear();
+        ComPtr<ID2D1Bitmap> image;
+        SHFILEINFOW data{};
+        if (SHGetFileInfoW(path.c_str(), 0, &data, sizeof(data), SHGFI_ICON | SHGFI_LARGEICON)) {
+            ComPtr<IWICBitmap> src;
+            auto hr = codec->CreateBitmapFromHICON(data.hIcon, &src);
+            DestroyIcon(data.hIcon);
+            if (SUCCEEDED(hr))
+                image = bitmap(decode(codec.Get(), src.Get()));
+        }
+        return icons.emplace(path, std::move(image)).first->second.Get();
+    }
+    void text(const std::wstring& name, IDWriteTextFormat* style, float x, float y, float width,
+              float alpha) {
+        if (alpha <= 0)
+            return;
+        auto block = D2D1::RectF(x - width / 2, y - 31, x + width / 2, y + 31);
+        auto output = [&] {
+            canvas->DrawTextW(name.c_str(), static_cast<UINT>(name.size()), style, block, brush.Get(),
+                              D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        };
+        brush->SetColor(D2D1::ColorF(.06f, .11f, .18f, .65f * alpha));
+        block.top += 2;
+        block.bottom += 2;
+        output();
+        block.top -= 2;
+        block.bottom -= 2;
+        brush->SetColor(D2D1::ColorF(1.f, 1.f, 1.f, alpha));
+        output();
+    }
+    void content(const Space& s, const Frame& f) {
+        const float u = f.progress;
+        if (u <= .24f)
+            return;
+        const int n = static_cast<int>(s.items.size());
+        const int hovered = item_at(s, f, f.hover);
+        const auto scale = D2D1::Matrix3x2F::Scale(side / 800.f, side / 800.f);
+        canvas->BeginDraw();
+        canvas->SetTransform(scale);
+        const float captions = smooth(.72f, .98f, u);
+        text(s.name, title.Get(), 398.f, 147.f, 355, captions);
+        if (!n)
+            text(L"Перетащите файлы сюда", empty.Get(), 400, 400, 485, captions);
+        for (int i = 0; i < n; ++i) {
+            const auto& item = s.items[i];
+            auto v = pose(i, n, u);
+            if (v.opacity <= 0)
+                continue;
+            const auto local = D2D1::Matrix3x2F::Rotation(v.angle * 57.29578f) *
+                               D2D1::Matrix3x2F::Scale(v.scale, v.scale) *
+                               D2D1::Matrix3x2F::Translation(v.x, v.y) * scale;
+            canvas->SetTransform(local);
+            const float size = hovered == i ? 1.06f : 1;
+            if (item.sample >= 0 && item.sample < 9) {
+                const float left = item.sample * 128.f;
+                const auto from = D2D1::RectF(left, 0, left + 128, 96);
+                const auto to = D2D1::RectF(-64 * size, -48 * size, 64 * size, 48 * size);
+                canvas->DrawBitmap(samples.Get(), to, v.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, from);
+            } else if (auto* img = icon(item.path)) {
+                const auto bounds = D2D1::RectF(-41 * size, -41 * size, 41 * size, 41 * size);
+                canvas->DrawBitmap(img, bounds, v.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            } else
+                text(L"?", title.Get(), 0, 0, 100, v.opacity);
+            constexpr float labels[]{213, 405, 603, 214, 405, 602, 214, 405, 602};
+            const float baseline = (n == 9 ? (i < 3 ? 315.5f : i < 6 ? 470.5f : 631.f) : v.y + 65.f);
+            const float shift = n == 9 ? labels[i] - v.x : 0;
+            text(item.name, label.Get(), shift, (baseline - v.y) / v.scale, 163, captions);
+        }
+        canvas->SetTransform(D2D1::Matrix3x2F::Identity());
+        require(canvas->EndDraw());
+    }
+    Params params(const Space& s, const Frame& f) {
+        Params values{};
+        const float u = f.progress, m = 800.f / side;
+        values.state = {water::spread(u), u, (s.transparency - 65) / 65.f, s.blur / 18.f};
+        values.pointer = {f.hover.x * m - 400, f.hover.y * m - 400, s.ripple ? f.ripple : 1, m};
+        constexpr Vec4 tints[] = {{0, 0, 0, 1},
+                                  {.115f, .01f, .13f, 1},
+                                  {.24f, .033f, -.05f, 1},
+                                  {-.06f, .16f, .044f, 1},
+                                  {.19f, -.01f, .075f, 1}};
+        values.accent = tints[std::clamp(s.tint, 0, 4)];
+        values.mapping = {.22f, 0, .56f, 1};
+        if (desktop) {
+            MONITORINFO info{};
+            info.cbSize = sizeof(info);
+            if (GetMonitorInfoW(MonitorFromRect(&f.backdrop, MONITOR_DEFAULTTONEAREST), &info)) {
+                const RECT r = info.rcMonitor;
+                const float w = static_cast<float>(r.right - r.left),
+                            h = static_cast<float>(r.bottom - r.top);
+                const float sh = std::max(h, w / aspect), sw = sh * aspect;
+                values.mapping = {(f.backdrop.left - r.left + (sw - w) * .5f) / sw,
+                                  (f.backdrop.top - r.top + (sh - h) * .5f) / sh, side / sw, side / sh};
+            }
+        }
+        const int n = static_cast<int>(s.items.size());
+        for (int i = 0; i < 9; ++i) {
+            const auto& a = water::pigments[i];
+            const auto v = pose(i, std::max(n, 9), u);
+            const float k = .7f + .3f * values.state.w;
+            const float power = (i < n ? 1.f : .0f) * (1 - v.opacity);
+            values.lights[i] = {{v.x - 400, v.y - 400, a.w * k, a.h * k},
+                                {a.r * power, a.g * power, a.b * power, a.angle}};
+        }
+        return values;
+    }
+    HBITMAP draw(const Space& s, const Frame& f) {
+        resize(f.side);
+        background(f.backdrop.right > f.backdrop.left);
+        const auto data = params(s, f);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        require(context->Map(constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
+        std::memcpy(mapped.pData, &data, sizeof(data));
+        context->Unmap(constants.Get(), 0);
+        const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(side), static_cast<float>(side), 0, 1};
+        context->RSSetViewports(1, &viewport);
+        context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(vertex.Get(), nullptr, 0);
+        context->PSSetShader(pixel.Get(), nullptr, 0);
+        context->PSSetSamplers(0, 1, sampler.GetAddressOf());
+        context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
+        ID3D11ShaderResourceView* textures[] = {lut.Get(), scene.Get()};
+        context->PSSetShaderResources(0, 2, textures);
+        context->Draw(3, 0);
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        content(s, f);
+        context->CopyResource(stage.Get(), target.Get());
+        require(context->Map(stage.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+        BITMAPINFO b{};
+        b.bmiHeader = {sizeof(BITMAPINFOHEADER), side, -side, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+        void* dst = nullptr;
+        HBITMAP result = CreateDIBSection(nullptr, &b, DIB_RGB_COLORS, &dst, nullptr, 0);
+        if (result) {
+            for (int y = 0; y < side; ++y)
+                std::memcpy(static_cast<BYTE*>(dst) + y * side * 4,
+                            static_cast<BYTE*>(mapped.pData) + y * mapped.RowPitch, side * 4);
+        }
+        context->Unmap(stage.Get(), 0);
+        return result;
+    }
+};
+
+Renderer::Renderer() = default;
+Renderer::~Renderer() = default;
+void Renderer::reset_background() {
+    if (p) {
+        p->scene.Reset();
+        p->icons.clear();
+    }
+}
+HBITMAP Renderer::draw(const Space& s, const Frame& f) {
+    if (f.side <= 0 || f.side > 8192)
+        return nullptr;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        try {
+            if (!p)
+                p = std::make_unique<Impl>();
+            return p->draw(s, f);
+        } catch (HRESULT hr) {
+            wchar_t message[96]{};
+            swprintf_s(message, L"Widget Studio graphics HRESULT 0x%08lX\n", static_cast<unsigned long>(hr));
+            OutputDebugStringW(message);
+            std::fwprintf(stderr, L"%ls", message);
+            p.reset();
+        }
+    }
+    return nullptr;
+}
+} // namespace studio
