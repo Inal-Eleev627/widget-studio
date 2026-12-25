@@ -1,36 +1,110 @@
 # Widget Studio
 
-Нативная студия виджетов рабочего стола Windows. Первый виджет «Капля» собирает файлы и ярлыки в компактном пространстве. При наведении цветные силуэты выстраиваются в сетку. Когда указатель уходит, капля снова сжимается.
+Group files, folders, and shortcuts into **spaces** on your Windows desktop. Hover over a **Drop** to open the space. Move away and the icons fold back into a drop of water.
 
-[Визуальный замысел](docs/design/drop-space.md) · [Правила проекта](AGENTS.md) · [Проверка производительности](docs/performance.md)
+![The Design space expands under the pointer, reveals eight items, and collapses when the pointer leaves](docs/media/drop.gif)
 
-![Эскиз капли в покое и при наведении](docs/design/drop-space.png)
+[Quick start](#quick-start) · [Folder conversion](#folder-conversion) · [Customization](#customize-a-drop) · [Controls](#controls) · [Build from source](#build-from-source)
 
-## Что уже работает
+## Quick start
 
-- После запуска студии в классическом меню папок Проводника появляется команда с иконкой капли. Для папок на рабочем столе это «Преобразовать в пространство». Для остальных — «Перенести на рабочий стол и преобразовать в пространство». Папка целиком переезжает в хранилище на том же диске. Виджет получает её имя и стандартное оформление. Регистрация действует для текущего пользователя. Удалить команды можно через `WidgetStudio.exe --remove-folder-menu`. Следующий обычный запуск вернёт их.
-- Раскрытие и сворачивание капель на рабочем столе и в превью учитывают частоту текущего монитора. После завершения движения таймер кадров останавливается.
-- Для обновления распакуйте весь архив в новую папку и запустите оттуда `WidgetStudio.exe`. Старая студия предложит применить несохранённые правки. «Отмена» прерывает обновление. Работающие виджеты автоматически перейдут на новую версию. Если виджеты были выключены, они останутся выключенными. Папка с данными общая для всех версий.
-- В `WidgetStudio.exe` семейство «Пространства» объединяет капли. Для каждого состояния отдельно задаются размер, контур и оформление названия. На вкладке «Вид» доступна системная палитра. Режим «Симуляция» показывает реакцию на курсор.
-- Пузырёк сверху позволяет перетаскивать свёрнутую каплю. У границы рабочего стола капля раскрывается в доступную сторону и возвращается на место.
-- RU / EN рядом с «Помощью» (F1) сразу меняет язык редактора и виджетов. Язык сохраняется отдельно в `ui.ini`. [English quick start](docs/QUICKSTART.en.txt).
-- По умолчанию размер значков берётся с рабочего стола. В меню «Значки» также доступны мелкие, средние, крупные и адаптивные значки. Каждый ряд заполняет [доступную ширину контура](docs/design/drop-space.md#раскладка-значков) с учётом названия и подписей. Прокрутка колесом появляется при переполнении и работает также в превью.
-- Щёлкните по числу над ползунком для ввода с клавиатуры. На вкладке «Форма» доступны шесть готовых контуров и свободное рисование.
-- В списке отображаются состояния «Новое», «Есть изменения» и «Применено». «Применить» сохраняет настройки и запускает или обновляет `WidgetRuntime.exe`. После закрытия редактора этот процесс обслуживает все видимые капли. [Инструкция для первого запуска](docs/QUICKSTART.txt).
-- Наведение раскрывает каплю, уход сворачивает. Один щелчок выделяет объект, двойной щелчок или Enter открывает его. Поддерживаются групповое выделение, горячие клавиши и контекстное меню Windows.
-- На диске профиля используется `%LOCALAPPDATA%\WidgetStudio\Spaces`. На остальных томах студия создаёт общий каталог, например `D:\WidgetStudio\Spaces`. Каждое пространство получает отдельную подпапку. При отказе в доступе студия запрашивает разрешение Windows на создание каталога. До успешного создания исходная папка остаётся на месте. Перетаскивание в каплю обрабатывает Проводник. Содержимое папки в редакторе доступно только для просмотра. На одном томе по умолчанию файлы перемещаются. Ctrl копирует, Shift перемещает, Ctrl+Shift создаёт ярлык. Существующие ссылки остаются на месте.
-- Щёлкните правой кнопкой по воде и выберите «Сортировка». Доступны имя, размер, тип и дата изменения в обоих направлениях. Папки идут первыми. Ручное перемещение значка отключает сортировку.
-- «Восстановить папку…» в меню капли или сохранённого пространства в студии возвращает текущее содержимое по исходному пути. Для пространства из редактора создаётся папка на рабочем столе. Существующие объекты не заменяются. Старые привязки можно обновить командой «Перенести папку в пространство» в меню капли.
-- Правый клик по строке открывает меню пространства. Дубликат наследует настройки и ссылки, получает отдельную папку. Удаление виджета сохраняет файлы на диске.
-- Демо-значки из макета показывают композицию. Первый реальный файл заменяет набор примеров в выбранной капле.
+1. On **Windows x64**, extract the complete ZIP or [build from source](#build-from-source). Keep `WidgetStudio.exe`, `WidgetRuntime.exe`, and the `assets` folder together.
+2. Run `WidgetStudio.exe`. Select **EN** or **RU** next to **Help** to switch languages immediately. The choice persists across sessions.
+3. Choose **Add widget** under **Spaces**. Press **F2** to name the space. Select **Simulate** and hover over the preview to try it without changing your desktop.
+4. Click **Apply** or press **Ctrl+S**. Hover over the new drop on your desktop and drag files into it. The first real file replaces any sample icons.
 
-Общий рендерер использует Direct3D 11, предварительно собранные HLSL-шейдеры, Direct2D и DirectWrite. Рабочий стол получает изображение через DirectComposition. При недоступности композиции предусмотрен вывод через UpdateLayeredWindow. При недоступности аппаратного Direct3D используется WARP. Регистрация в автозагрузке отсутствует.
+Close the editor when you’re done. `WidgetRuntime.exe` keeps your spaces running. Double-click the tray icon to reopen Studio or choose **Exit widgets** from its menu to stop them. You can also run `WidgetRuntime.exe` directly to start saved spaces.
 
-## Сборка и тесты
+![Widget Studio with three spaces, a live preview, and controls for tint, size, transparency, blur, ripple, and icon size](docs/media/studio.webp)
 
-В Windows нужны Visual Studio с набором «Разработка классических приложений на C++», MSVC с поддержкой C++20, Windows SDK с `fxc.exe` и CMake с поддержкой установленной версии Visual Studio. Минимальная версия проекта — CMake 3.24. Проверено на Visual Studio 2026, CMake 4.4 и Windows SDK 10.0.26100.0.
+## Folder conversion
 
-В PowerShell из корня репозитория с генератором Visual Studio по умолчанию выполните
+Run Studio once to register its File Explorer commands for your Windows account. Right-click a folder. On Windows 11, open **Show more options** or press **Shift+F10**.
+
+- On the desktop, choose **Convert to space**.
+- Elsewhere, choose **Move to Desktop and convert to space**. The widget appears on the desktop. The files stay on their original volume.
+
+**Conversion moves the entire folder immediately.** The drop keeps its name and uses the default style. The original path disappears, so shortcuts and scripts that use it may stop working.
+
+### Restore, hide, or remove a space
+
+| Goal | Action | What happens to the files |
+| --- | --- | --- |
+| Get a regular folder back | Right-click the water or the saved space in Studio and choose **Restore folder…** | Current contents return to the original path. A space created in Studio becomes a desktop folder. The space record is removed. |
+| Temporarily hide a drop | Toggle the eye next to its name and click **Apply** | Its folder, contents, and settings stay in place. |
+| Remove only the widget | Select the space in Studio, press **Delete**, and click **Apply** | Its storage folder stays on disk. Studio shows the location if the folder contains files. |
+
+Restoration includes files added since conversion. It stops if the destination name is taken. For an older space still linked to a desktop folder, right-click the water and choose **Move folder into space** to migrate it while keeping its settings.
+
+### Where files live
+
+| Location | Contents |
+| --- | --- |
+| `%LOCALAPPDATA%\WidgetStudio\spaces.ini` | Widget settings, original paths, sorting, manual placements, and external references |
+| `%LOCALAPPDATA%\WidgetStudio\ui.ini` | Language preference |
+| `%LOCALAPPDATA%\WidgetStudio\Spaces\<id>\` | Space contents on the profile volume |
+| `D:\WidgetStudio\Spaces\<id>\` | Example storage on another volume |
+
+Studio creates a directory for each space and reads its contents from disk. Changes in Explorer appear in the drop. If Windows denies access during setup, Studio requests permission. Cancelling leaves the source in place.
+
+**Duplicate** copies the appearance and references the original items. **Deleting a referenced file deletes the original.** Deleting a `.lnk` or `.url` shortcut removes only that shortcut. Restoring a duplicate turns external references into Windows shortcuts.
+
+## Customize a drop
+
+Select a space in **My widgets**. **New** and **Pending changes** stay in the editor until you click **Apply**. **Applied** means the saved settings match the preview. File operations on the desktop take effect immediately.
+
+| Tab | Settings |
+| --- | --- |
+| **Style** | Pick a water tint, transparency, blur, hover ripple, and icon size. Set the collapsed and expanded diameters independently, up to the monitor's work area. |
+| **Motion** | Set the opening duration from 300 to 1,600 ms. Closing takes 80% of that time. |
+| **Shape** | Choose a circle, square, triangle, diamond, pentagon, or hexagon. Freehand outlines close automatically and may smooth deep indentations. **Restore drop shape** resets the outline. |
+| **Title** | Show or hide the name. Set the font, size, color, bold, italic, underline, and shadow. Drag the title in the preview or enter its position. |
+
+Choose **Collapsed** or **Expanded** to edit the outline and title for that state. The collapsed title starts hidden. Click a number to enter a value directly. **Enter** or **Tab** confirms, **Esc** cancels, and out-of-range values snap to the nearest limit.
+
+| Collapsed title | Expanded shape |
+| --- | --- |
+| [![A purple drop with its title visible and the Title controls open](docs/media/title.webp)](docs/media/title.webp) | [![The same space expanded into a hexagon with the outline editor open](docs/media/shape.webp)](docs/media/shape.webp) |
+
+## Controls
+
+### On the desktop
+
+- **Move a space.** Drag the small bubble at the top of a collapsed drop. Near a screen edge, the drop expands toward available space and returns to its saved position.
+- **Arrange icons.** Drag an item to an empty spot or onto another item to swap them. Scrollable rows snap to cells. Drag beyond the outline to transfer files through Explorer.
+- **Sort.** Right-click the water and choose **Sort by**. Sort by name, size, type, or date modified in either direction. Folders come first. Moving an icon switches back to manual order.
+- **Scroll.** Use the wheel in the drop or preview. A bead on the right tracks your position. Rows follow the outline and reserve space for the title and two-line labels.
+- **Resize icons.** **Match desktop** is the default. Choose **Small**, **Medium**, **Large**, or **Adaptive** in Studio. A fixed size shrinks only when no complete cell fits.
+
+Explorer normally moves files within a volume and copies them across volumes. While dragging, hold **Ctrl** to copy, **Shift** to move, or **Ctrl+Shift** to create a shortcut.
+
+### Keyboard and mouse
+
+| Desktop action | Control |
+| --- | --- |
+| Select or open | Click to select. Double-click or press Enter to open. |
+| Select multiple items | Ctrl+click to toggle, Shift+click for a range, or drag a box across empty water. |
+| Navigate | Arrow keys, Home, End. Press Ctrl+A to select all. |
+| Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V |
+| Create shortcuts | Ctrl+L for selected items or Ctrl+Shift+V to paste as a shortcut |
+| Create a folder | Ctrl+Shift+N |
+| Rename or inspect | F2 to rename, Alt+Enter for properties |
+| Delete files | Delete, or Shift+Delete for permanent deletion after confirmation |
+| Open a menu | Right-click a file or the water, or press Shift+F10 |
+| Cancel a drag or clear selection | Esc |
+| Refresh contents | F5 |
+
+In **Studio**, use **F1** for help, **F2** to rename, **Ctrl+D** to duplicate, **Delete** to remove a space, **Shift+F10** for its menu, and **Ctrl+S** to apply changes.
+
+## Limits, updates, and removal
+
+- Studio supports up to **16 spaces** and displays up to **1,024 items per space**. Right-click the water and choose **Open space folder** to see the full directory in Explorer.
+- To update, extract the new package into a separate directory and start its editor. Studio prompts you about unsaved changes and switches running widgets to the new version. Automatic startup is off.
+- Before uninstalling, restore any folders you want back, exit Studio and the widgets, then run `.\WidgetStudio.exe --remove-folder-menu`. The next normal launch registers the commands again.
+
+## Build from source
+
+Use Visual Studio with **Desktop development with C++**, the Windows SDK with `fxc.exe`, and CMake 3.24 or newer. Run these commands in PowerShell from the repository root with a Visual Studio generator.
 
 ```powershell
 cmake --preset windows-x64
@@ -40,23 +114,37 @@ cmake --install out/windows-x64 --config Release --prefix out/WidgetStudio
 & .\out\WidgetStudio\WidgetStudio.exe
 ```
 
-Для отладки замените `release` на `debug` в двух последних командах. Рабочий каталог сборки — `out/windows-x64/`. Файлы сборки не включаются в Git.
+For a debug build, use the `debug` build and test presets and install with `--config Debug`.
 
-Отдельный тест `& .\out\windows-x64\bin\Release\conversion_tests.exe --live-desktop` проверяет значок в работающем Проводнике без F5. Он временно создаёт на рабочем столе пустую папку с уникальным именем, преобразует её в пространство, восстанавливает и убирает. Тест использует отдельный файл настроек и требует, чтобы рабочий стол и временный каталог находились на одном томе. Обычный запуск CTest работает с временной папкой.
+### Additional checks
 
-## Где что лежит
+Run these individually from the repository root in an interactive Windows session. The last command temporarily adds an empty folder to your desktop.
 
-| Путь | Назначение |
-|---|---|
-| [src/widgets/drop](src/widgets/drop) | Состояние перехода капли |
-| [src/core](src/core) | Настройки, ссылки и запуск приложений |
-| [src/runtime](src/runtime) | Рабочий стол, таймеры, мышь, перенос и область уведомлений |
-| [src/studio](src/studio) | Редактор, семейство и предпросмотр |
-| [src/graphics](src/graphics) и [shaders](shaders) | Оптика, траектории, подписи, поверхности и контур ввода |
-| [tools/compare-drop.cjs](tools/compare-drop.cjs) | Сравнение двух кадров с эталоном по [методике](docs/design/drop-space.md) |
-| [tests](tests) | Тесты поведения и проверка графических API Windows |
-| [openspec/specs/drop-motion](openspec/specs/drop-motion/spec.md) | Контракт и сценарии перехода |
-| [.cursor/rules](.cursor/rules) | Общие инструкции для Cursor и Codex |
-| [docs/reference/magic-duel](docs/reference/magic-duel/README.md) | Источник правил разработки |
+```powershell
+$bin = ".\out\windows-x64\bin\Release"
+& "$bin\WidgetRuntime.exe" --desktop-test
+& "$bin\WidgetRuntime.exe" --idle-test
+& "$bin\conversion_tests.exe" --live-desktop
+```
 
-Подробный [стек](.cursor/rules/stack.mdc) и [границы модулей](.cursor/rules/architecture.mdc) применяются ко всем виджетам. В статическом состоянии новые кадры требуются только по событию, которое меняет изображение.
+The desktop test checks hidden widgets under Explorer. The idle test measures two stationary widgets for 60 seconds. The live test checks that the folder icon disappears on conversion and returns on restore without pressing F5. It uses separate settings, cleans up the test folder, and requires the desktop and temporary directory to share a volume.
+
+## Project layout
+
+| Directory | Responsibility |
+| --- | --- |
+| [src/studio](src/studio) | Editor, preview, and version handoff |
+| [src/runtime](src/runtime) | Desktop windows, input, and tray menu |
+| [src/core](src/core) | Settings, storage, sorting, localization, and Windows Shell operations |
+| [src/widgets/drop](src/widgets/drop) | Expansion and collapse timing |
+| [src/graphics](src/graphics) and [shaders](shaders) | Icon layout, hit testing, water rendering, and HLSL shaders |
+| [src/platform](src/platform) | Explorer commands, app icons, and frame scheduling |
+| [tests](tests) | Unit tests and Windows integration checks |
+
+The editor and runtime share a C++20 renderer built on Direct3D 11, Direct2D, and DirectWrite. DirectComposition presents the desktop surface. The runtime can fall back to layered windows or WARP software rendering. Animation targets the monitor's refresh rate and stops requesting frames when the scene settles.
+
+## Contributing
+
+For a bug report, include the Windows version, display scaling, widget settings, and steps to reproduce. For a file transfer issue, mention whether the source and destination share a volume. Remove personal paths and filenames from screenshots.
+
+For a code change, add a regression test where applicable and run the Release and Debug test suites. See the [development guidelines](AGENTS.md) and [performance checks](docs/performance.md) in Russian.
