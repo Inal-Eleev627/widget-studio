@@ -39,7 +39,7 @@ enum Action {
     Duplicate,
     Remove,
     Apply,
-    Settings,
+    Help,
     Closed,
     Expanded,
     Simulate,
@@ -612,8 +612,11 @@ struct Editor {
         }
         const float add_y = 166 + static_cast<float>(std::min<size_t>(model.spaces.size(), 8)) * 76;
         button(g, {28, add_y, 274, 56}, L"＋  Добавить виджет", Add);
-        text(g, L"⚙  Настройки", {36, 860, 260, 55}, 21);
-        hit({25, 860, 280, 55}, Settings);
+        Pen help_ring(muted,1.8f);
+        g.DrawEllipse(&help_ring,36.f,876.f,23.f,23.f);
+        text(g,L"?",{36,873,23,27},17,ink,true,StringAlignmentCenter);
+        text(g,L"Помощь",{69,860,111,55},21);
+        hit({25,860,150,55},Help);
         if (model.spaces.empty()) {
             text(g, L"Пространств пока нет", {355, 370, 850, 64}, 32, ink, true, StringAlignmentCenter);
             button(g, {640, 465, 280, 56}, L"Создать каплю", Add, true);
@@ -798,7 +801,9 @@ struct Editor {
             action(static_cast<int>(command));
     }
     bool key_action(WPARAM key, bool control, bool shift) {
-        if (key == VK_F2)
+        if (key == VK_F1)
+            action(Help);
+        else if (key == VK_F2)
             action(Rename);
         else if (key == VK_DELETE)
             action(Remove);
@@ -875,7 +880,7 @@ struct Editor {
     }
     void action(int id) {
         finish_numeric();
-        if (model.spaces.empty() && id > 0 && id != Add && id != Apply && id != Settings)
+        if (model.spaces.empty() && id > 0 && id != Add && id != Apply && id != Help)
             return;
         if (edit && id != Rename)
             finish_rename();
@@ -992,14 +997,15 @@ struct Editor {
                 model.current().ripple = !model.current().ripple;
                 model.dirty = true;
                 break;
-            case Settings:
+            case Help:
                 if (!isolated)
                     MessageBoxW(window,
-                                L"Widget Studio\n\nПространства → Капля\nНастройки сохраняются в профиле "
-                                L"Windows.\nОбразцы без пути служат для демонстрации.\n\nF2 — переименовать; "
-                                L"Delete — удалить; Ctrl+D — дублировать; Ctrl+S — применить.\n"
-                                L"Apps или Shift+F10 — действия пространства.",
-                                L"Настройки", MB_OK | MB_ICONINFORMATION);
+                                L"Щёлкните по числу, чтобы ввести значение. Enter подтверждает ввод, Esc отменяет.\n\n"
+                                L"Наведите курсор на каплю и прокрутите колесо, чтобы увидеть остальные файлы.\n"
+                                L"За пузырёк сверху можно переместить свёрнутую каплю.\n\n"
+                                L"F2 — переименовать\nCtrl+D — дублировать\nDelete — удалить\n"
+                                L"Shift+F10 — меню пространства\nCtrl+S — применить изменения",
+                                L"Помощь", MB_OK | MB_ICONINFORMATION);
                 break;
             case -1:
                 ShowWindow(window, SW_MINIMIZE);
@@ -1400,6 +1406,7 @@ bool tests(Editor& e) {
     auto previous = SelectObject(dc, image);
     e.display(dc, 1200, 680);
     const auto full = e.paints;
+    if(e.action_at(90,885)!=Help || !e.key_action(VK_F1,false,false) || e.model.dirty)return false;
     e.sizing = true;
     for (int i = 1; i <= 12; ++i)
         e.display(dc, 1200 + i * 20, 680 + i * 8);
