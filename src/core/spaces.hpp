@@ -4,6 +4,7 @@
 #include "shape.hpp"
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <filesystem>
 
 namespace studio {
@@ -23,10 +24,9 @@ struct Item {
 enum class IconMode { Desktop, Small, Medium, Large, Adaptive };
 enum class SortBy { Manual, Name, Size, Type, Modified };
 int desktop_icon_size();
-struct Space {
+struct SpaceSettings {
     IconMode icon_mode = IconMode::Desktop;
     std::wstring name = studio::ui::starter();
-    std::vector<Item> items;
     int x = -1, y = -1; // center in screen pixels, pair (-1,-1) means auto-place
     int size = 144;     // Independent diameters in DIPs, bounded by the current work area on display.
     Shape closed_shape, open_shape;
@@ -47,22 +47,32 @@ struct Space {
     bool converted() const { return !restore_path.empty() || !desktop_folder.empty(); }
     SortBy sort_by = SortBy::Manual;
     bool descending = false;
+    bool operator==(const SpaceSettings&) const = default;
+};
+struct Space : SpaceSettings {
+    std::vector<Item> items;
     bool operator==(const Space&) const = default;
 };
-bool same_item(const Item& a, const Item& b);
+void merge_layout(Space& current, const Space& edited);
 void sort_items(Space& space, SortBy by, bool descending);
 using Spaces = std::vector<Space>;
-inline constexpr int max_items = 1024;
-inline constexpr int max_spaces = 16;
 const std::wstring& sample_name(int index);
 Spaces defaults();
 std::filesystem::path config_path();
-std::filesystem::path space_folder(const Space& space, const std::filesystem::path& config = config_path());
+std::filesystem::path space_folder(const SpaceSettings& space,
+                                   const std::filesystem::path& config = config_path());
 bool ensure_folder(const Space& space, const std::filesystem::path& config = config_path());
 bool managed_item(const Space& space, const Item& item, const std::filesystem::path& config = config_path());
 bool refresh_folder(Space& space, const std::filesystem::path& config = config_path());
 std::wstring display_name(const std::filesystem::path& path);
-Spaces load_spaces(const std::filesystem::path& path = config_path(), bool* loaded = nullptr);
+// Views refer to the current model only for the duration of a reload.
+struct LoadOptions {
+    bool visible_only = false;
+    std::unordered_map<std::wstring_view, std::wstring_view> names;
+    void remember(const Space& space);
+};
+Spaces load_spaces(const std::filesystem::path& path = config_path(), bool* loaded = nullptr,
+                   const LoadOptions& options = {});
 bool save_spaces(const Spaces& spaces, const std::filesystem::path& path = config_path());
 bool add_file(Space& space, const std::wstring& path);
 bool open_item(const Item& item);

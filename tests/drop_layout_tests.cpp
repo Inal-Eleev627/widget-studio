@@ -273,7 +273,7 @@ int main() {
     expect(item_at(water, f, {400, 400}) == -1, "empty");
     for (int count = 1; count <= 36; ++count) {
         water.items.resize(count);
-        bool seen[max_items] = {};
+        std::vector<bool> seen(count);
         for (long y = 0; y < 800; y += 9)
             for (long x = 0; x < 800; x += 9) {
                 int hit = item_at(water, f, {x, y});
@@ -284,5 +284,29 @@ int main() {
             }
         for (int i = 0; i < count; ++i)
             expect(seen[i], "every item must be reachable");
+    }
+    constexpr int many = 100003;
+    water.items.resize(many);
+    configure_icons(f, water, 768, 1, 48);
+    selection.navigate(f, VK_END, many, false, false);
+    expect(selection.focus == many - 1 && f.selected.count() == 1 && f.last(many) == many,
+           "select and reveal the final item");
+    expect(f.overflow(many - 500) < f.overflow(many) && f.last(many - 500) == many - 500,
+           "count changes before grid rebuild still clamp to the new last page");
+    selection.select(f, 1019, false, true);
+    expect(f.selected[1024] && f.selected[many - 1] && f.selected.count() == many - 1019,
+           "shift selection spans viewports");
+    f.cut = f.selected;
+    selection.all(f, many);
+    selection.select(f, 1024, true);
+    expect(f.selected.count() == many - 1 && !f.selected[1024] && f.cut[1024] && !f.cut[0],
+           "cut snapshot survives Ctrl+A and Ctrl+click");
+    selection.reset(f);
+    expect(!f.selected.any() && !f.selected[many - 1], "clear large selection");
+    for (int n : {0, 1, 63, 64, 65, 1024, 1025}) {
+        selection.all(f, n);
+        expect(f.selected.count() == static_cast<size_t>(n) && !f.selected[n] &&
+                   (n == 0 || f.selected[n - 1]),
+               "word-aligned selection boundaries");
     }
 }

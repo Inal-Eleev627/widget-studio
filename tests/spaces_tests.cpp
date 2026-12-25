@@ -229,11 +229,59 @@ int main() {
           "editor receives raise");
     DestroyWindow(editor);
     UnregisterClassW(studio::studio_class, runtimeClass.hInstance);
-    studio::Spaces tooMany(static_cast<std::size_t>(studio::max_spaces + 1));
-    check(!studio::save_spaces(tooMany, config), "space limit");
-    spaces = studio::defaults();
-    spaces[0].items.resize(studio::max_items + 1);
-    check(!studio::save_spaces(spaces, config), "item limit");
+    studio::Spaces many(128);
+    auto& large = many.back();
+    check(studio::ensure_folder(large, config), "large folder");
+    const auto storage = studio::space_folder(large, config);
+    for (int i = 0; i < 1100; ++i)
+        std::ofstream(storage / (std::to_wstring(i) + L".txt")) << i;
+    check(studio::refresh_folder(large, config) && large.items.size() == 1100, "discover all 1100 files");
+    check(!studio::refresh_folder(large, config), "stable large folder refresh");
+    check(studio::add_file(large, file.wstring()), "add external link past 1024");
+    std::reverse(large.items.begin(), large.items.end());
+    for (auto& item : large.items)
+        item.placement.ordered = true;
+    check(studio::save_spaces(many, config) && studio::load_spaces(config) == many,
+          "manual order, external target and 128 spaces round trip");
+    large.visible = false;
+    studio::LoadOptions runtime_options;
+    runtime_options.visible_only = true;
+    runtime_options.remember(large);
+    check(studio::save_spaces(many, config) &&
+              studio::load_spaces(config, nullptr, runtime_options).back().items.empty() &&
+              studio::load_spaces(config) == many,
+          "hidden runtime space skips contents without losing saved layout");
+    bool complete = true;
+    check(WritePrivateProfileStringW(L"space.127", L"placements", L"2147483647", config.c_str()),
+          "corrupt placement count");
+    studio::load_spaces(config, &complete);
+    check(!complete, "invalid placement count must not wipe manual order on next save");
+    many.front().id = large.id;
+    check(!studio::save_spaces(many, config), "reject duplicate ids in large collections");
+    // Duplicated spaces store external references. The INI can exceed one MiB.
+    studio::Space references;
+    for (int i = 0; i < 2300; ++i)
+        references.items.push_back({std::wstring(220, L'x'), file.wstring(), -1});
+    bool loaded = false;
+    if (studio::save_spaces({references}, config)) {
+        const auto result = studio::load_spaces(config, &loaded);
+        check(loaded && std::filesystem::file_size(config) > 1024 * 1024 &&
+                  result.front().items.size() == references.items.size(),
+              "settings above one MiB reload");
+    } else
+        check(false, "write settings above one MiB");
+    {
+        std::ofstream output(config, std::ios::trunc);
+        output << "[WidgetStudio]\nversion=1\ncount=2147483647\n";
+    }
+    studio::load_spaces(config, &loaded);
+    check(!loaded, "missing sections must not allocate based on a declared count");
+    {
+        std::ofstream output(config, std::ios::trunc);
+        output << "[WIDGETSTUDIO]\nVersion = 1\nCOUNT=0\n";
+    }
+    check(studio::load_spaces(config, &loaded).empty() && loaded,
+          "Windows profile section and key names are case insensitive");
     {
         std::ofstream output(config, std::ios::trunc);
         output << "malformed";

@@ -317,6 +317,7 @@ void prepare_grid(IconGrid& grid, const Space& space, float open_pixels, float p
     g.rows = static_cast<int>(rows.starts.size());
     plan->slots = std::move(rows.slots);
     plan->starts = std::move(rows.starts);
+    plan->last_row = plan->stop(std::max(0, count - plan->capacity()));
     g.plan = std::move(plan);
     grid = std::move(g);
 }

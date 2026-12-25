@@ -136,26 +136,32 @@ int Frame::columns(int count) const {
                : std::max(1, static_cast<int>(std::ceil(std::sqrt(static_cast<float>(std::min(count, 36))))));
 }
 int Frame::overflow(int count) const {
+    if (grid.plan && grid.plan->count == count)
+        return grid.plan->last_row;
     if (grid.plan)
         return grid.plan->stop(std::max(0, count - grid.plan->capacity()));
     const int cols = columns(count);
     return std::max(0, (count + cols - 1) / cols - 6);
 }
 int Frame::first(int count) const {
+    if (row <= 0)
+        return 0;
     const int stop = std::clamp(row, 0, overflow(count));
     if (grid.plan)
         return std::min(grid.plan->offset(stop), std::max(0, count - grid.plan->capacity()));
     return stop * columns(count);
 }
 int Frame::last(int count) const {
-    return std::min(count, first(count) + (grid.plan ? grid.plan->capacity() : 36));
+    const int begin = first(count);
+    return begin + std::min(count - begin, grid.plan ? grid.plan->capacity() : 36);
 }
 bool Frame::wheel(int delta, int count) {
-    if (progress < .99f || !overflow(count))
+    const int end = overflow(count);
+    if (progress < .99f || !end)
         return false;
     wheel_delta += delta;
-    const int before = std::clamp(row, 0, overflow(count));
-    row = std::clamp(before - wheel_delta / WHEEL_DELTA, 0, overflow(count));
+    const int before = std::clamp(row, 0, end);
+    row = std::clamp(before - wheel_delta / WHEEL_DELTA, 0, end);
     wheel_delta %= WHEEL_DELTA;
     return row != before;
 }
@@ -236,8 +242,7 @@ float radius(const Frame& f, int index) {
 float reference_radius(const Frame& f) {
     return std::lerp(145.17f, 384.f, water::spread(f.progress)) * f.zoom * f.side / 800.f;
 }
-POINT fit_center(const Frame& f, RECT work, POINT rest) {
-    // Use the visible silhouette, not the transparent margins of the shared surface.
+const std::array<ShapePoint, 128>& water::directions() {
     static const auto rays = [] {
         std::array<ShapePoint, 128> result{};
         for (int i = 0; i < 128; ++i) {
@@ -246,6 +251,11 @@ POINT fit_center(const Frame& f, RECT work, POINT rest) {
         }
         return result;
     }();
+    return rays;
+}
+POINT fit_center(const Frame& f, RECT work, POINT rest) {
+    // Use the visible silhouette, not the transparent margins of the shared surface.
+    const auto& rays = water::directions();
     const float r = reference_radius(f);
     if (rest.x - r >= work.left && rest.x + r <= work.right && rest.y - r >= work.top &&
         rest.y + r <= work.bottom)

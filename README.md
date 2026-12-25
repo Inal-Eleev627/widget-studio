@@ -4,7 +4,7 @@ Group files, folders, and shortcuts into **spaces** on your Windows desktop. Hov
 
 ![The Design space expands under the pointer, reveals eight items, and collapses when the pointer leaves](docs/media/drop.gif)
 
-[Quick start](#quick-start) · [Folder conversion](#folder-conversion) · [Customization](#customize-a-drop) · [Controls](#controls) · [Build from source](#build-from-source)
+[Quick start](#quick-start) · [Folder conversion](#folder-conversion) · [Customization](#customize-a-drop) · [Controls](#controls) · [Build from source](#build-from-source) · [Benchmarks](#benchmarks)
 
 ## Quick start
 
@@ -94,12 +94,20 @@ Explorer normally moves files within a volume and copies them across volumes. Wh
 | Cancel a drag or clear selection | Esc |
 | Refresh contents | F5 |
 
-In **Studio**, use **F1** for help, **F2** to rename, **Ctrl+D** to duplicate, **Delete** to remove a space, **Shift+F10** for its menu, and **Ctrl+S** to apply changes.
+In **Studio**, use **Up** and **Down** to select a space, **Page Up** and **Page Down** to move eight rows, or **Home** and **End** to jump to either end. Use **F1** for help, **F2** to rename, **Ctrl+D** to duplicate, **Delete** to remove a space, **Shift+F10** for its menu, and **Ctrl+S** to apply changes.
 
-## Limits, updates, and removal
+## Large collections
 
-- Studio supports up to **16 spaces** and displays up to **1,024 items per space**. Right-click the water and choose **Open space folder** to see the full directory in Explorer.
+Studio has no fixed limit on the number of spaces or items per space. Scroll to reach files outside the current view. **Ctrl+A** selects the entire list, including items outside the view. Choose **Open space folder** to browse the directory in Explorer.
+
+The runtime requests icons only for visible items. It cancels obsolete requests as you scroll and keeps recently used icons in a bounded cache. Collapsing a drop shrinks its composition surface. Hiding it releases the window and its graphics resources. Applying changes keeps unaffected windows, their selection, and their scroll position.
+
+Large folders still need memory for names, paths, and sorting. Each visible space uses Windows window and graphics resources. Hide spaces you rarely use to reduce the desktop workload.
+
+## Updates and removal
+
 - To update, extract the new package into a separate directory and start its editor. Studio prompts you about unsaved changes and switches running widgets to the new version. Automatic startup is off.
+- Older builds cannot load collections that exceed their limits. Back up `spaces.ini` before downgrading.
 - Before uninstalling, restore any folders you want back, exit Studio and the widgets, then run `.\WidgetStudio.exe --remove-folder-menu`. The next normal launch registers the commands again.
 
 ## Build from source
@@ -129,6 +137,17 @@ $bin = ".\out\windows-x64\bin\Release"
 
 The desktop test checks hidden widgets under Explorer. The idle test measures two stationary widgets for 60 seconds. The live test checks that the folder icon disappears on conversion and returns on restore without pressing F5. It uses separate settings, cleans up the test folder, and requires the desktop and temporary directory to share a volume.
 
+## Benchmarks
+
+Run from the repository root in an interactive Windows session.
+
+```powershell
+.\benchmarks\run.ps1
+.\benchmarks\run.ps1 -CompareBaseline -Stress -Idle
+```
+
+The first command builds and measures the current Release build. The second also builds 0.6.1 from local Git history, tests large collections, and measures 60 seconds of idle time per version. It uses temporary folders and hidden test windows. Reports go to `out/benchmarks/`. See the [workloads and measured results](benchmarks/README.md). To view the recorded comparison without rebuilding, run `.\benchmarks\summarize.ps1 -Reports .\benchmarks\results\0.7.0 | Format-Table -AutoSize`.
+
 ## Project layout
 
 | Directory | Responsibility |
@@ -139,6 +158,7 @@ The desktop test checks hidden widgets under Explorer. The idle test measures tw
 | [src/widgets/drop](src/widgets/drop) | Expansion and collapse timing |
 | [src/graphics](src/graphics) and [shaders](shaders) | Icon layout, hit testing, water rendering, and HLSL shaders |
 | [src/platform](src/platform) | Explorer commands, app icons, and frame scheduling |
+| [benchmarks](benchmarks) | Manual performance tests and baseline comparison |
 | [tests](tests) | Unit tests and Windows integration checks |
 
 The editor and runtime share a C++20 renderer built on Direct3D 11, Direct2D, and DirectWrite. DirectComposition presents the desktop surface. The runtime can fall back to layered windows or WARP software rendering. Animation targets the monitor's refresh rate and stops requesting frames when the scene settles.

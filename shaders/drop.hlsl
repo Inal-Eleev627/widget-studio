@@ -1,11 +1,11 @@
 // Data in 800-unit drawing coordinates; color in the LUT uses 8-bit RGB units.
-struct Pigment { float4 rect; float4 rgbAngle; };
+struct Pigment { float4 rect; float4 shade; float4 rotation; };
 cbuffer Params : register(b0) {
     float4 state; // spread, elapsed fraction, transparency adjustment, optical blur
     float4 pointer; // xy, wave time, units per pixel
     float4 accent;
     float4 wallpaper; // UV origin, extent
-    float4 geometry; // optical scale about the canvas center
+    float4 geometry; // optical scale, custom shape flag, maximum radius
     Pigment lights[9];
     float4 contour[32];
 };
@@ -34,6 +34,8 @@ float3 material(float2 uv, float angle, float depth, float offset) {
 float4 psMain(Vertex v) : SV_Target {
     float2 p = (v.uv-.5)*800/geometry.x;
     float r = length(p);
+    // Outside the outermost possible sample, skip the angle and texture lookups.
+    [branch] if (r > geometry.z + pointer.w + .1) return 0;
     float t = state.x;
     float angle = atan2(p.y,p.x+.00001)*20.37183272;
     float radius = lerp(lookup(angle,0).w,lookup(angle,48).w,t);
@@ -57,10 +59,9 @@ float4 psMain(Vertex v) : SV_Target {
         [unroll] for (int i=0;i<9;++i) {
             Pigment l = lights[i];
             float2 q = p-l.rect.xy;
-            float s,c;
-            sincos(l.rgbAngle.w,s,c);
+            float s = l.rotation.x, c = l.rotation.y;
             float2 axes = float2(q.x*c+q.y*s,-q.x*s+q.y*c)/l.rect.zw;
-            color += l.rgbAngle.rgb*exp(-.5*dot(axes,axes));
+            color += l.shade.rgb*exp(-.5*dot(axes,axes));
         }
     }
     color = color/255.0 + accent.rgb * smoothstep(0,.15,depth) + .052*ripple;

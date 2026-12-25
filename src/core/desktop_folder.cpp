@@ -145,8 +145,8 @@ struct ReferenceLinks {
             return false;
         const auto stem = path.filename().wstring().substr(0, 230);
         auto output = folder / (stem + L".lnk");
-        for (int i = 2; !available(output); ++i) {
-            if (i > max_items + 1)
+        for (size_t i = 2; !available(output); ++i) {
+            if (GetFileAttributesW(output.c_str()) == INVALID_FILE_ATTRIBUTES)
                 return false;
             output = folder / (stem + L" (" + std::to_wstring(i) + L").lnk");
         }
@@ -222,8 +222,6 @@ Conversion convert_folder(const fs::path& input, const Desktops& desktop, const 
                                  [&](const auto& s) { return same(source, s.desktop_folder); });
     const bool clear_hidden = existing != spaces.end() && !existing->originally_hidden;
     if (existing == spaces.end()) {
-        if (spaces.size() >= max_spaces)
-            return Conversion::Capacity;
         if (std::any_of(spaces.begin(), spaces.end(),
                         [&](const auto& s) { return same(s.restore_path, source); }))
             return Conversion::Collision;
@@ -267,7 +265,7 @@ Conversion convert_folder(const fs::path& input, const Desktops& desktop, const 
     notify_move(source, target);
     return Conversion::Done;
 }
-fs::path restore_destination(const Space& space, const Desktops& desktop) {
+fs::path restore_destination(const SpaceSettings& space, const Desktops& desktop) {
     if (!space.desktop_folder.empty())
         return desktop.contains(space.desktop_folder) ? space.desktop_folder : fs::path{};
     if (!space.restore_path.empty())
@@ -344,8 +342,6 @@ const wchar_t* conversion_error(Conversion result) {
         return nullptr;
     case Conversion::Collision:
         return ui::folder_collision();
-    case Conversion::Capacity:
-        return ui::space_limit();
     case Conversion::StorageFailed:
         return ui::storage_error();
     case Conversion::MoveFailed:
@@ -358,7 +354,7 @@ const wchar_t* conversion_error(Conversion result) {
         return ui::folder_invalid();
     }
 }
-bool confirm_restore(HWND owner, const Space& space) {
+bool confirm_restore(HWND owner, const SpaceSettings& space) {
     const auto desktop = desktop_paths();
     const auto path = restore_destination(space, desktop);
     if (path.empty()) {

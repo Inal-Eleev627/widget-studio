@@ -26,6 +26,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <unordered_set>
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -62,6 +63,8 @@ struct Widget {
     App& app;
     studio::Space space;
     size_t index;
+    bool automatic;
+    bool matches(const studio::Space& value) const;
     HWND window = nullptr;
 
     studio::FolderDrop target;
@@ -76,6 +79,7 @@ struct Widget {
     studio::shell::Paths selected_paths() const;
     void activate();
     void sync(bool force);
+    void folder_updated();
     void after_operation(const studio::shell::Paths&);
     void select_at(int, bool, bool);
     void focus_window();
@@ -124,7 +128,10 @@ struct App {
     HWND control = nullptr;
     HWND desktop = nullptr;
     studio::Renderer renderer;
-    studio::Spaces spaces;
+    studio::Spaces spaces; // Input fixture for the hidden test host.
+    size_t space_count = 0;
+    bool reloading = false;
+    studio::LoadOptions load_options() const;
     std::vector<std::unique_ptr<Widget>> widgets;
     UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     bool tray = false;
@@ -150,7 +157,17 @@ struct App {
 };
 
 Widget::Widget(App& owner, studio::Space value, size_t position)
-    : app(owner), space(std::move(value)), index(position) {}
+    : app(owner), space(std::move(value)), index(position), automatic(space.x == -1 && space.y == -1) {}
+bool Widget::matches(const studio::Space& value) const {
+    if (!automatic)
+        return space == value;
+    if (value.x != -1 || value.y != -1)
+        return false;
+    auto settings = static_cast<const studio::SpaceSettings&>(value);
+    settings.x = space.x;
+    settings.y = space.y;
+    return settings == space && value.items == space.items;
+}
 Widget::~Widget() {
     pacer.stop();
     app.renderer.detach(window);
@@ -174,12 +191,11 @@ bool Widget::create() {
     place();
     if (!app.test) {
         if (studio::ensure_folder(space)) {
-            studio::refresh_folder(space);
             watch.watch(window, space);
         }
         AddClipboardFormatListener(window);
         target.attach(
-            window, [this] { return &space; }, [this] { sync(true); },
+            window, [this] { return &space; }, [this] { folder_updated(); },
             [this](POINT local) {
                 if (!studio::inside(frame, local))
                     return false;
@@ -199,7 +215,7 @@ void Widget::place() {
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     if (space.x == -1 && space.y == -1) {
-        const int offset = static_cast<int>(index), count = static_cast<int>(app.spaces.size());
+        const int offset = static_cast<int>(index), count = static_cast<int>(app.space_count);
         const int cols = count <= 3 ? count : static_cast<int>(std::ceil(std::sqrt(count * 1.6)));
         const int rows = (count + cols - 1) / cols;
         const int width = work.right - work.left, height = work.bottom - work.top;
@@ -369,18 +385,7 @@ void Widget::place_items(POINT point) {
         app.persist(*this, [&](studio::Space& current) {
             studio::sort_items(current, studio::SortBy::Manual, false);
             // Preserve any independent file and Studio changes received during the gesture.
-            for (size_t i = 0; i < space.items.size(); ++i) {
-                const auto& item = space.items[i];
-                if (item.placement == studio::Placement{})
-                    continue;
-                auto it = std::find_if(current.items.begin(), current.items.end(),
-                                       [&](const auto& saved) { return studio::same_item(saved, item); });
-                if (it == current.items.end())
-                    continue;
-                it->placement = item.placement;
-                if (item.placement.ordered && i < current.items.size())
-                    std::swap(*it, current.items[i]);
-            }
+            studio::merge_layout(current, space);
         });
     }
     render();
@@ -465,7 +470,11 @@ bool App::persist(const Widget& widget, const std::function<void(studio::Space&)
     studio::ConfigUpdate guard;
     if (!guard)
         return false;
-    studio::Spaces current = test ? spaces : studio::load_spaces();
+    bool loaded = test;
+    studio::Spaces current =
+        test ? spaces : studio::load_spaces(studio::config_path(), &loaded, load_options());
+    if (!loaded)
+        return false;
     size_t position = widget.index;
     if (position >= current.size() || current[position].id != widget.space.id) {
         const auto found = std::find_if(current.begin(), current.end(), [&](const studio::Space& value) {
@@ -490,6 +499,7 @@ void Widget::save_position() {
     moving = false;
     place();
     render();
+    automatic = false;
     const int x = space.x, y = space.y;
     app.persist(*this, [=](studio::Space& value) {
         value.x = x;
@@ -516,19 +526,21 @@ void Widget::activate() {
 void Widget::sync(bool force) {
     if (app.test)
         return;
-    if (studio::refresh_folder(space) || force) {
-        selection.reset(frame);
-        frame.cut.reset();
-        frame.row = std::min(frame.row, frame.overflow(static_cast<int>(space.items.size())));
-        const auto items = space.items;
-        app.persist(*this, [&](studio::Space& current) { current.items = items; });
-        render();
-    }
+    if (studio::refresh_folder(space) || force)
+        folder_updated();
+}
+void Widget::folder_updated() {
+    selection.reset(frame);
+    frame.cut.reset();
+    frame.row = std::min(frame.row, frame.overflow(static_cast<int>(space.items.size())));
+    app.persist(*this, [&](studio::Space& current) { current.items = space.items; });
+    render();
 }
 void Widget::after_operation(const studio::shell::Paths& paths) {
     // Drop stale references only for the items affected by this command.
+    const std::unordered_set<std::wstring_view> affected(paths.begin(), paths.end());
     const auto erased = std::erase_if(space.items, [&](const studio::Item& item) {
-        if (std::find(paths.begin(), paths.end(), item.path) == paths.end())
+        if (!affected.contains(item.path))
             return false;
         if (GetFileAttributesW(item.path.c_str()) != INVALID_FILE_ATTRIBUTES)
             return false;
@@ -603,7 +615,7 @@ void Widget::key(UINT key, bool ctrl, bool shift, bool alt) {
     if (ctrl && shift && key == 'N' && studio::ensure_folder(space)) {
         const auto folder = studio::space_folder(space);
         std::error_code ec;
-        for (int i = 1; i <= 1000; ++i) {
+        for (size_t i = 1;; ++i) {
             const auto name = i == 1 ? std::wstring(studio::ui::new_folder())
                                      : studio::ui::folder_prefix() + std::to_wstring(i) + L")";
             const auto path = folder / name;
@@ -885,10 +897,15 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
                 resume_hover();
         }
         return 0;
-    case studio::icon_ready:
+    case studio::icon_ready: {
+        // Several Shell results can arrive during one frame. Draw the batch only once.
+        MSG ready{};
+        while (PeekMessageW(&ready, window, studio::icon_ready, studio::icon_ready, PM_REMOVE)) {
+        }
         if (!timer && frame.progress > 0)
             render();
         return 0;
+    }
     case WM_MOUSEACTIVATE:
         return MA_ACTIVATE;
     case WM_NCHITTEST: {
@@ -1003,7 +1020,8 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
             return 0;
         }
         if ((message == studio::animation_frame || wparam == studio::animation_frame ||
-             wparam == animation_timer) && timer) {
+             wparam == animation_timer) &&
+            timer) {
             const auto now = Clock::now();
             const double elapsed = std::chrono::duration<double>(now - last_tick).count();
             last_tick = now;
@@ -1092,42 +1110,92 @@ bool App::initialize() {
     reload();
     return true;
 }
+studio::LoadOptions App::load_options() const {
+    studio::LoadOptions options;
+    for (const auto& widget : widgets)
+        options.remember(widget->space);
+    return options;
+}
 void App::reload() {
-    if (!test)
-        desktop_size = studio::desktop_icon_size();
     // OLE, Shell menus and file operations dispatch nested window messages.
-    if (std::any_of(widgets.begin(), widgets.end(),
-                    [](const auto& w) { return w->busy || w->pressed || w->target.active() || w->edit; })) {
+    if (reloading || std::any_of(widgets.begin(), widgets.end(), [](const auto& w) {
+            return w->busy || w->pressed || w->target.active() || w->edit;
+        })) {
         SetTimer(control, 4, 150, nullptr);
         return;
     }
     KillTimer(control, 4);
-    widgets.clear();
+    reloading = true;
+    const auto previous_size = desktop_size;
+    const auto previous_count = space_count;
+    studio::Spaces loaded;
     if (!test) {
+        desktop_size = studio::desktop_icon_size();
         std::error_code ec;
-        spaces =
-            std::filesystem::exists(studio::config_path(), ec) ? studio::load_spaces() : studio::Spaces{};
+        const auto config = studio::config_path();
+        if (std::filesystem::exists(config, ec)) {
+            bool ok = false;
+            auto options = load_options();
+            options.visible_only = true;
+            loaded = studio::load_spaces(config, &ok, options);
+            if (!ok) {
+                reloading = false;
+                return;
+            }
+        } else if (ec) {
+            reloading = false;
+            return;
+        }
     }
-    renderer.reset_background();
+    auto& next = test ? spaces : loaded;
+    space_count = next.size();
     const auto desktops = test ? studio::Desktops{} : studio::desktop_paths();
-    for (size_t i = 0; i < spaces.size(); ++i) {
-        if (!spaces[i].visible)
+    auto old = std::move(widgets);
+    widgets.clear();
+    std::unordered_map<std::wstring_view, size_t> by_id;
+    for (size_t i = 0; i < old.size(); ++i)
+        by_id.emplace(old[i]->space.id, i);
+    for (size_t i = 0; i < next.size(); ++i) {
+        auto& value = next[i];
+        if (!value.visible)
             continue;
-        const auto& folder = spaces[i].desktop_folder;
-        if (!folder.empty() && (!desktops.contains(folder) || !studio::ensure_folder(spaces[i])))
+        const auto& folder = value.desktop_folder;
+        if (!folder.empty() && (!desktops.contains(folder) || !studio::ensure_folder(value)))
             continue;
-        auto widget = std::make_unique<Widget>(*this, spaces[i], i);
+        const auto found = by_id.find(value.id);
+        if (found != by_id.end()) {
+            auto& current = old[found->second];
+            if (current && IsWindow(current->window) && GetParent(current->window) == desktop &&
+                current->matches(value)) {
+                const bool reflow =
+                    current->automatic && (current->index != i || previous_count != space_count);
+                current->index = i;
+                if (reflow) {
+                    current->space.x = current->space.y = -1;
+                    current->place();
+                }
+                if (reflow || (previous_size != desktop_size && value.icon_mode == studio::IconMode::Desktop))
+                    current->render();
+                widgets.push_back(std::move(current));
+                continue;
+            }
+        }
+        auto widget = std::make_unique<Widget>(*this, test ? studio::Space(value) : std::move(value), i);
         if (!widget->create()) {
             if (!desktop || test)
                 continue;
             widgets.clear();
             widget.reset();
+            old.clear();
             desktop = nullptr;
+            reloading = false;
             reload();
             return;
         }
         widgets.push_back(std::move(widget));
     }
+    old.clear();
+    reloading = false;
 }
 void App::add_tray() {
     NOTIFYICONDATAW icon{sizeof(icon)};
@@ -1490,9 +1558,11 @@ int test_runtime(HINSTANCE instance) {
     if (!EqualRect(&anchor, &widget.frame.backdrop) || widget.timer)
         return 28;
     app.desktop = app.control;
-    app.spaces.resize(studio::max_spaces);
+    app.spaces.clear();
+    app.spaces.resize(32);
+    app.spaces.back().items.resize(2049, {L"Sample", L"", 0});
     app.reload();
-    if (app.widgets.size() != studio::max_spaces)
+    if (app.widgets.size() != 32)
         return 14;
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
@@ -1500,6 +1570,25 @@ int test_runtime(HINSTANCE instance) {
         if (!w->frames || GetParent(w->window) != app.control || !PtInRect(&work, {w->space.x, w->space.y}))
             return 15;
     }
+    auto& last = *app.widgets.back();
+    last.motion.set_expanded(true);
+    last.advance(2.);
+    last.key(VK_END, false, false, false);
+    if (!last.frame.selected[2048] || last.frame.last(2049) != 2049)
+        return 82;
+    const auto unchanged = last.window;
+    const auto previous_frames = last.frames;
+    app.spaces[0].visible = false;
+    app.spaces[1].tint = 2;
+    app.reload();
+    if (app.widgets.size() != 31 || app.widgets.back()->window != unchanged ||
+        !app.widgets.back()->frame.selected[2048] || app.widgets.back()->frames != previous_frames ||
+        app.widgets.front()->space.tint != 2)
+        return 83;
+    app.spaces.clear();
+    app.reload();
+    if (!app.widgets.empty() || app.renderer.cache_stats().layers)
+        return 84;
     return 0;
 }
 

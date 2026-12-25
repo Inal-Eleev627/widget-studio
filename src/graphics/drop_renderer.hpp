@@ -2,7 +2,8 @@
 #include "core/spaces.hpp"
 #include <windows.h>
 #include <memory>
-#include <bitset>
+#include <cstdint>
+#include "item_flags.hpp"
 
 namespace studio {
 inline constexpr UINT icon_ready = WM_APP + 76;
@@ -22,8 +23,8 @@ struct Frame {
     float ripple = 1;       // 0..1 normalized lifetime, 1 means none
     RECT backdrop = {};     // corresponding screen rect for desktop sampling, empty = preview
     HWND notify = nullptr;
-    std::bitset<max_items> selected{};
-    std::bitset<max_items> cut{};
+    ItemFlags selected{};
+    ItemFlags cut{};
     RECT marquee{};
     IconGrid grid;
     std::vector<ShapePoint> centers;
@@ -55,6 +56,13 @@ class Renderer {
     void detach(HWND window);
     void reset_background();
     bool software() const;
+    struct CacheStats {
+        size_t icons = 0, pending = 0, layers = 0;
+        uint64_t hits = 0, misses = 0, evictions = 0;
+        size_t layer_pixels = 0;
+        size_t text_layouts = 0;
+    };
+    CacheStats cache_stats() const;
 
   private:
     struct Impl;

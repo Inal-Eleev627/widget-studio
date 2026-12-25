@@ -1,11 +1,40 @@
 #include "graphics/drop_renderer.hpp"
 #include "core/shape_presets.hpp"
+#include "graphics/lru_cache.hpp"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 
 int wmain(int argc, wchar_t** argv) {
+    studio::LruCache<int, int> cache(3);
+    cache.insert(1, 10);
+    cache.insert(2, 20);
+    cache.insert(3, 30);
+    if (!cache.find(1) || *cache.find(1) != 10)
+        return 40;
+    cache.insert(4, 40);
+    if (cache.find(2) || !cache.find(1) || !cache.find(3) || cache.size() != 3 || cache.evictions() != 1)
+        return 41;
+    cache.insert(1, 11);
+    if (*cache.find(1) != 11 || cache.size() != 3)
+        return 42;
+    cache.clear();
+    if (cache.size() || cache.find(1))
+        return 43;
+    std::unordered_set<int> visible_keys;
+    for (int i = 0; i < 600; ++i)
+        visible_keys.insert(i);
+    cache.protect(visible_keys);
+    for (int i = 0; i < 600; ++i)
+        cache.insert(i, i);
+    // Every visible key survives even when the viewport exceeds the history budget.
+    for (int i = 0; i < 600; ++i)
+        if (!cache.find(i) || *cache.find(i) != i)
+            return 44;
+    cache.protect({});
+    if (cache.size() != 3)
+        return 45;
     studio::Renderer renderer;
     const auto spaces = studio::defaults();
     const auto& drop = spaces.front();
@@ -16,8 +45,11 @@ int wmain(int argc, wchar_t** argv) {
         if (!h || !GetObjectW(h, sizeof(dib), &dib))
             return 1;
         const auto* pixels = static_cast<const unsigned char*>(dib.dsBm.bmBits);
-        if (!pixels || pixels[3] != 0 || pixels[(400 * 800 + 400) * 4 + 3] < 120)
+        if (!pixels || pixels[3] != 0 || pixels[(400 * 800 + 400) * 4 + 3] < 120) {
+            std::fprintf(stderr, "Frame %d alpha corner=%u center=%u\n", t, pixels ? pixels[3] : 0,
+                         pixels ? pixels[(400 * 800 + 400) * 4 + 3] : 0);
             return 2;
+        }
         if (t == 0) {
             const auto grip = studio::anchor_point(f);
             const auto* center = pixels + (grip.y * 800 + grip.x) * 4;
@@ -69,6 +101,13 @@ int wmain(int argc, wchar_t** argv) {
         return result;
     };
     const auto pending = sample();
+    if (renderer.cache_stats().pending != 1)
+        return 46;
+    renderer.detach(recipient);
+    if (renderer.cache_stats().pending || renderer.cache_stats().icons)
+        return 47;
+    if (sample().empty())
+        return 48;
     MSG msg{};
     const auto start = GetTickCount64();
     while (!PeekMessageW(&msg, recipient, studio::icon_ready, studio::icon_ready, PM_REMOVE)) {
@@ -124,6 +163,9 @@ int wmain(int argc, wchar_t** argv) {
     studio::set_diameters(open, 144, 392, &real);
     studio::configure_icons(open, real, 392, 1, 48);
     const auto first_page = sample();
+    const auto layouts = renderer.cache_stats().text_layouts;
+    if (!layouts || sample() != first_page || renderer.cache_stats().text_layouts != layouts)
+        return 58;
     if (!open.wheel(-120, 39) || sample() == first_page)
         return 20;
     if (!open.wheel(120, 39) || sample() != first_page)
@@ -158,6 +200,54 @@ int wmain(int argc, wchar_t** argv) {
                 return 24;
         }
     }
+    real.items.clear();
+    for (int i = 0; i < 5000; ++i)
+        real.items.push_back({L"File", L"C:/WidgetStudio-nonexistent-render-test/" + std::to_wstring(i), -1});
+    open = {420, 1};
+    open.notify = recipient;
+    studio::set_diameters(open, 144, 392, &real);
+    studio::configure_icons(open, real, 392, 1, 48);
+    if (sample().empty() || renderer.cache_stats().pending > static_cast<size_t>(open.last(5000)))
+        return 49;
+    open.reveal(4999, 5000);
+    if (sample().empty())
+        return 50;
+    const auto viewport = static_cast<size_t>(open.last(5000) - open.first(5000));
+    if (renderer.cache_stats().pending > viewport)
+        return 51;
+    open.progress = 0;
+    if (sample().empty() || renderer.cache_stats().pending || renderer.cache_stats().icons)
+        return 52;
+    real.open_shape = studio::make_shape_preset(studio::ShapePreset::Square);
+    real.open_title.visible = false;
+    real.icon_mode = studio::IconMode::Small;
+    open = {1800, 1};
+    open.notify = recipient;
+    studio::set_diameters(open, 144, 1800, &real);
+    studio::configure_icons(open, real, 1800, 1, 48);
+    if (open.last(5000) <= 256 || sample().empty() || renderer.cache_stats().pending != 256)
+        return 53;
+    HWND waiting = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    studio::Space other;
+    other.items.push_back({L"Other", std::filesystem::absolute(argv[0]).wstring(), -1});
+    studio::Frame other_frame{420, 1};
+    other_frame.notify = waiting;
+    HBITMAP waiting_image = renderer.draw(other, other_frame);
+    if (!waiting || !waiting_image || renderer.cache_stats().pending != 256)
+        return 54;
+    DeleteObject(waiting_image);
+    // Releasing one viewport must wake a different viewport denied by the queue budget.
+    renderer.detach(recipient);
+    if (!PeekMessageW(&msg, waiting, studio::icon_ready, studio::icon_ready, PM_REMOVE))
+        return 55;
+    waiting_image = renderer.draw(other, other_frame);
+    if (!waiting_image || renderer.cache_stats().pending != 1)
+        return 56;
+    DeleteObject(waiting_image);
+    renderer.detach(waiting);
+    if (renderer.cache_stats().pending || renderer.cache_stats().icons)
+        return 57;
+    DestroyWindow(waiting);
     DestroyWindow(recipient);
     if (pending.empty() || resolved.empty() || pending == resolved)
         return 6;

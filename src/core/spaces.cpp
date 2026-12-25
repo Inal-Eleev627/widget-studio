@@ -7,8 +7,11 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
-#include <cerrno>
-#include <climits>
+#include "profile.hpp"
+#include "folder_index.hpp"
+#include <map>
+#include <unordered_set>
+#include <memory>
 #include <cwchar>
 #include <limits>
 
@@ -79,7 +82,6 @@ void locate_desktop_icon(Space& space) {
     }
 }
 namespace {
-constexpr DWORD max_config_bytes = 1024 * 1024;
 bool text_valid(const std::wstring& value, std::size_t limit) {
     return !value.empty() && value.size() <= limit &&
            std::none_of(value.begin(), value.end(), [](wchar_t c) { return c < L' '; });
@@ -92,13 +94,12 @@ bool valid_id(const std::wstring& id) {
            id.find_first_not_of(L"0123456789abcdefghijklmnopqrstuvwxyz-") == std::wstring::npos;
 }
 bool valid(const Spaces& spaces) {
-    if (spaces.size() > max_spaces)
+    if (!std::in_range<int>(spaces.size()))
         return false;
-    std::vector<std::wstring> ids;
+    std::unordered_set<std::wstring_view> ids;
     for (const auto& space : spaces) {
-        if (!valid_id(space.id) || std::find(ids.begin(), ids.end(), space.id) != ids.end())
+        if (!valid_id(space.id) || !ids.insert(space.id).second)
             return false;
-        ids.push_back(space.id);
         if (space.icon_mode < IconMode::Desktop || space.icon_mode > IconMode::Adaptive)
             return false;
         if (space.sort_by < SortBy::Manual || space.sort_by > SortBy::Modified ||
@@ -110,9 +111,9 @@ bool valid(const Spaces& spaces) {
             (!space.desktop_folder.empty() && !target_valid(space.desktop_folder.wstring())))
             return false;
         if (space.custom_rgb < -1 || space.custom_rgb > 0xffffff || !text_valid(space.name, 255) ||
-            space.items.size() > max_items || space.size < 1 || space.expanded_size < 1 || space.tint < 0 ||
-            space.tint > 4 || space.transparency < 0 || space.transparency > 100 || space.blur < 0 ||
-            space.blur > 36 || space.duration < 300 || space.duration > 1600)
+            !std::in_range<int>(space.items.size()) || space.size < 1 || space.expanded_size < 1 ||
+            space.tint < 0 || space.tint > 4 || space.transparency < 0 || space.transparency > 100 ||
+            space.blur < 0 || space.blur > 36 || space.duration < 300 || space.duration > 1600)
             return false;
         for (const auto& item : space.items) {
             if (!text_valid(item.name, 260))
@@ -127,38 +128,6 @@ bool valid(const Spaces& spaces) {
     return true;
 }
 std::wstring section(std::size_t index) { return L"space." + std::to_wstring(index); }
-std::wstring read(const std::filesystem::path& path, const std::wstring& group, const wchar_t* key) {
-    std::array<wchar_t, 32768> buffer{};
-    const DWORD length = GetPrivateProfileStringW(group.c_str(), key, L"", buffer.data(),
-                                                  static_cast<DWORD>(buffer.size()), path.c_str());
-    if (length >= buffer.size() - 1)
-        return {};
-    return std::wstring(buffer.data(), length);
-}
-bool number(const std::filesystem::path& path, const std::wstring& group, const wchar_t* key, int& result) {
-    const auto value = read(path, group, key);
-    if (value.empty())
-        return false;
-    wchar_t* end = nullptr;
-    errno = 0;
-    const auto parsed = std::wcstol(value.c_str(), &end, 10);
-    if (errno == ERANGE || end != value.c_str() + value.size() || parsed < INT_MIN || parsed > INT_MAX)
-        return false;
-    result = static_cast<int>(parsed);
-    return true;
-}
-bool write(const std::filesystem::path& path, const std::wstring& group, const wchar_t* key,
-           const std::wstring& value) {
-    return WritePrivateProfileStringW(group.c_str(), key, value.c_str(), path.c_str()) != FALSE;
-}
-bool write_number(const std::filesystem::path& path, const std::wstring& group, const wchar_t* key,
-                  int value) {
-    return write(path, group, key, std::to_wstring(value));
-}
-bool write_text(const std::filesystem::path& path, const std::wstring& group, const wchar_t* key,
-                const std::wstring& value) {
-    return write(path, group, key, L"\"" + value + L"\"");
-}
 } // namespace
 std::wstring new_space_id() {
     GUID id{};
@@ -171,7 +140,7 @@ std::wstring new_space_id() {
     CharLowerBuffW(result.data(), static_cast<DWORD>(result.size()));
     return result;
 }
-std::filesystem::path space_folder(const Space& space, const std::filesystem::path& config) {
+std::filesystem::path space_folder(const SpaceSettings& space, const std::filesystem::path& config) {
     if (!config.is_absolute() || !valid_id(space.id))
         return {};
     if (!space.desktop_folder.empty())
@@ -204,49 +173,94 @@ std::wstring display_name(const std::filesystem::path& path) {
         name = path.stem().wstring();
     return name.empty() ? path.wstring() : name;
 }
-bool refresh_folder(Space& space, const std::filesystem::path& config) {
-    const auto folder = space_folder(space, config);
-    if (folder.empty())
+namespace {
+using Names = std::unordered_map<std::wstring_view, std::wstring_view>;
+bool in_folder(const Item& item, const std::filesystem::path& folder) {
+    if (item.path.empty())
         return false;
-    std::error_code ec;
-    std::filesystem::directory_iterator files(folder, ec), end;
-    if (ec && ec != std::errc::no_such_file_or_directory)
-        return false;
-    std::vector<std::filesystem::path> paths;
-    for (; files != end; files.increment(ec)) {
-        if (ec)
-            return false;
-        const auto& path = files->path();
-        const DWORD attrs = GetFileAttributesW(path.c_str());
-        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_HIDDEN))
-            continue;
-        paths.push_back(path);
-    }
-    if (ec && ec != std::errc::no_such_file_or_directory)
-        return false;
-    std::sort(paths.begin(), paths.end());
-    auto next = space.items;
-    // Keep the existing order stable when unrelated files arrive.
-    std::erase_if(next, [&](const Item& item) {
-        if (item.sample >= 0)
-            return !paths.empty();
-        if (!managed_item(space, item, config))
-            return false;
-        return !std::binary_search(paths.begin(), paths.end(), std::filesystem::path(item.path));
-    });
-    for (const auto& path : paths) {
-        if (next.size() >= max_items)
-            break;
-        if (std::none_of(next.begin(), next.end(),
-                         [&](const Item& item) { return !_wcsicmp(item.path.c_str(), path.c_str()); }))
-            next.push_back({display_name(path), path.wstring(), -1});
-    }
-    if (space.sort_by == SortBy::Manual && next == space.items)
-        return false;
-    space.items.swap(next);
-    sort_items(space, space.sort_by, space.descending);
-    return next != space.items;
+    const auto parent = item.path.find_last_of(L"\\/");
+    return parent == folder.native().size() && !_wcsnicmp(item.path.c_str(), folder.c_str(), parent);
 }
+
+// Keep Shell naming for shortcuts, folders, special files and registered extension policies.
+// Within one enumeration ordinary files with the same extension share the same hide/show rule.
+class DisplayNames {
+    std::unordered_map<std::wstring, bool> hide_extension;
+
+  public:
+    std::wstring resolve(const std::filesystem::path& path, DWORD attributes, const Names& cache) {
+        if (const auto found = cache.find(path.native()); found != cache.end())
+            return std::wstring(found->second);
+        const auto ext = path.extension().wstring();
+        if ((attributes &
+             (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+            ext.empty() || !_wcsicmp(ext.c_str(), L".lnk") || !_wcsicmp(ext.c_str(), L".url"))
+            return display_name(path);
+        if (const auto rule = hide_extension.find(ext); rule != hide_extension.end())
+            return (rule->second ? path.stem() : path.filename()).wstring();
+        auto name = display_name(path);
+        if (name == path.filename().native() || name == path.stem().native())
+            hide_extension.emplace(ext, name == path.stem().native());
+        return name;
+    }
+};
+bool scan(const std::filesystem::path& folder, FolderIndex& files) {
+    WIN32_FIND_DATAW entry{};
+    const auto search = FindFirstFileExW((folder / L"*").c_str(), FindExInfoBasic, &entry,
+                                         FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+    if (search == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    }
+    const std::unique_ptr<void, decltype(&FindClose)> guard(search, FindClose);
+    do {
+        const std::wstring_view name(entry.cFileName);
+        if (name == L"." || name == L".." || (entry.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN))
+            continue;
+        const auto size = (uint64_t(entry.nFileSizeHigh) << 32) | entry.nFileSizeLow;
+        const auto modified =
+            (uint64_t(entry.ftLastWriteTime.dwHighDateTime) << 32) | entry.ftLastWriteTime.dwLowDateTime;
+        files.emplace((folder / entry.cFileName).wstring(),
+                      FileStats{entry.dwFileAttributes, size, modified});
+    } while (FindNextFileW(search, &entry));
+    return GetLastError() == ERROR_NO_MORE_FILES;
+}
+bool refresh(Space& space, const std::filesystem::path& config, const Names& cache) {
+    const auto folder = space_folder(space, config);
+    FolderIndex files;
+    if (folder.empty() || !scan(folder, files))
+        return false;
+    const auto remove = [&](const Item& item) {
+        return item.sample >= 0 ? !files.empty() : in_folder(item, folder) && !files.contains(item.path);
+    };
+    bool stale = false;
+    for (const auto& item : space.items) {
+        const auto existing = files.find(item.path);
+        if (existing != files.end())
+            existing->second.known = true;
+        else if (remove(item))
+            stale = true;
+    }
+    std::vector<const FolderIndex::value_type*> added;
+    for (const auto& entry : files)
+        if (!entry.second.known)
+            added.push_back(&entry);
+    const bool changed = stale || !added.empty();
+    if (!changed && space.sort_by == SortBy::Manual)
+        return false;
+    if (stale)
+        std::erase_if(space.items, remove);
+    std::sort(added.begin(), added.end(), [](auto a, auto b) { return a->first < b->first; });
+    space.items.reserve(space.items.size() + added.size());
+    DisplayNames names;
+    for (const auto* entry : added)
+        space.items.push_back(
+            {names.resolve(entry->first, entry->second.attributes, cache), entry->first, -1});
+    const bool reordered = sort_indexed(space, space.sort_by, space.descending, files);
+    return changed || reordered;
+}
+} // namespace
+bool refresh_folder(Space& space, const std::filesystem::path& config) { return refresh(space, config, {}); }
 const std::wstring& sample_name(int index) {
     static const std::array<std::wstring, 9> ru{L"Figma",     ui::brief.russian,  ui::mountains.russian,
                                                 L"Blender",   ui::house.russian,  ui::estimate.russian,
@@ -277,116 +291,162 @@ std::filesystem::path config_path() {
     CoTaskMemFree(local);
     return result;
 }
-bool same_item(const Item& a, const Item& b) {
-    return a.sample == b.sample && (a.sample >= 0 || !_wcsicmp(a.path.c_str(), b.path.c_str()));
-}
 namespace {
-std::wstring placement_id(const Space& s, const Item& item, const std::filesystem::path& path) {
+std::wstring placement_id(const std::filesystem::path& folder, const Item& item) {
     if (item.sample >= 0)
         return L"demo:" + std::to_wstring(item.sample);
-    if (managed_item(s, item, path))
+    if (in_folder(item, folder))
         return L"file:" + std::filesystem::path(item.path).filename().wstring();
     return L"link:" + item.path;
 }
-void restore_layout(Space& s, const std::filesystem::path& path, const std::wstring& group) {
-    int count = 0;
-    if (!number(path, group, L"placements", count) || count <= 0 || count > max_items)
-        return;
-    // Older builds stored positions relative to the shape's inscribed circle.
-    const float inset = s.open_shape.custom() && read(path, group, L"contourLayout") != L"1"
-                            ? *std::min_element(s.open_shape.radii.begin(), s.open_shape.radii.end())
-                            : 1.f;
-    std::vector<std::wstring> ids;
-    for (const auto& item : s.items)
-        ids.push_back(placement_id(s, item, path));
-    for (int i = 0; i < count; ++i) {
-        const auto key = group + L".placement." + std::to_wstring(i);
-        const auto id = read(path, key, L"item");
-        const auto found = std::find_if(
-            ids.begin(), ids.end(), [&](const auto& value) { return !_wcsicmp(value.c_str(), id.c_str()); });
-        if (found == ids.end())
-            continue;
-        const size_t index = static_cast<size_t>(found - ids.begin());
-        int x = -1, y = -1, slot = -1;
-        auto& placement = s.items[index].placement;
-        if (number(path, key, L"x", x) && number(path, key, L"y", y) && x >= 0 && x <= 800 && y >= 0 &&
-            y <= 800) {
-            placement.x = static_cast<int>(std::lround(400 + (x - 400) * inset));
-            placement.y = static_cast<int>(std::lround(400 + (y - 400) * inset));
-        }
-        if (number(path, key, L"slot", slot) && slot >= 0 && static_cast<size_t>(slot) < s.items.size()) {
-            placement.ordered = true;
-            std::swap(s.items[index], s.items[slot]);
-            std::swap(ids[index], ids[slot]);
+struct IgnoreCase {
+    bool operator()(const std::wstring& left, const std::wstring& right) const {
+        return _wcsicmp(left.c_str(), right.c_str()) < 0;
+    }
+};
+class ItemIndex {
+    std::map<std::wstring, size_t, IgnoreCase> slots;
+    std::vector<decltype(slots)::iterator> keys;
+    Space& space;
+    std::filesystem::path folder;
+
+  public:
+    ItemIndex(Space& s, std::filesystem::path base) : space(s), folder(std::move(base)) {
+        keys.reserve(s.items.size());
+        for (const auto& item : s.items)
+            keys.push_back(slots.emplace(placement_id(folder, item), keys.size()).first);
+    }
+    void apply(const std::wstring& id, Placement placement, size_t slot) {
+        const auto found = slots.find(id);
+        if (found == slots.end())
+            return;
+        const auto index = found->second;
+        space.items[index].placement = placement;
+        if (placement.ordered && slot < space.items.size() && slot != index) {
+            std::swap(space.items[index], space.items[slot]);
+            std::swap(keys[index], keys[slot]);
+            keys[index]->second = index;
+            keys[slot]->second = slot;
         }
     }
+};
+bool restore_layout(Space& s, const std::filesystem::path& path, const Profile& profile,
+                    const std::wstring& group) {
+    int count = 0;
+    if (profile.read(group, L"placements").empty())
+        return true;
+    if (!profile.number(group, L"placements", count) || !profile.plausible(count))
+        return false;
+    // Older builds stored positions relative to the shape's inscribed circle.
+    const float inset = s.open_shape.custom() && profile.read(group, L"contourLayout") != L"1"
+                            ? *std::min_element(s.open_shape.radii.begin(), s.open_shape.radii.end())
+                            : 1.f;
+    ItemIndex index(s, space_folder(s, path));
+    for (int i = 0; i < count; ++i) {
+        const auto key = group + L".placement." + std::to_wstring(i);
+        int x = -1, y = -1, slot = -1;
+        Placement p;
+        if (profile.number(key, L"x", x) && profile.number(key, L"y", y) && x >= 0 && x <= 800 && y >= 0 &&
+            y <= 800) {
+            p.x = static_cast<int>(std::lround(400 + (x - 400) * inset));
+            p.y = static_cast<int>(std::lround(400 + (y - 400) * inset));
+        }
+        p.ordered =
+            profile.number(key, L"slot", slot) && slot >= 0 && static_cast<size_t>(slot) < s.items.size();
+        const auto id = profile.read(key, L"item");
+        if (id.empty())
+            return false;
+        index.apply(id, p, static_cast<size_t>(slot));
+    }
+    return true;
 }
 } // namespace
-Spaces load_spaces(const std::filesystem::path& input, bool* loaded) {
+void merge_layout(Space& current, const Space& edited) {
+    // Match absolute paths here, even if a concurrent operation changed the storage location.
+    ItemIndex index(current, {});
+    for (size_t i = 0; i < edited.items.size(); ++i) {
+        const auto& item = edited.items[i];
+        if (item.placement != Placement{})
+            index.apply(placement_id({}, item), item.placement, i);
+    }
+}
+void LoadOptions::remember(const Space& space) {
+    for (const auto& item : space.items)
+        if (!item.path.empty())
+            names.emplace(item.path, item.name);
+}
+Spaces load_spaces(const std::filesystem::path& input, bool* loaded, const LoadOptions& options) {
     if (loaded)
         *loaded = false;
     try {
         if (input.empty())
             return defaults();
         const auto path = std::filesystem::absolute(input);
-        std::error_code error;
-        const auto bytes = std::filesystem::file_size(path, error);
-        if (error || bytes > max_config_bytes)
+        Profile profile;
+        if (!profile.load(path))
             return defaults();
         int version = 0, count = 0;
-        if (!number(path, L"WidgetStudio", L"version", version) || version != 1 ||
-            !number(path, L"WidgetStudio", L"count", count) || count < 0 || count > max_spaces)
+        if (!profile.number(L"WidgetStudio", L"version", version) || version != 1 ||
+            !profile.number(L"WidgetStudio", L"count", count) || !profile.plausible(count))
             return defaults();
         Spaces spaces;
+        const auto& names = options.names;
+        DisplayNames references;
         for (int i = 0; i < count; ++i) {
             Space space;
             const auto group = section(static_cast<std::size_t>(i));
             int icons = 0;
-            if (number(path, group, L"iconMode", icons) && icons >= 0 &&
+            if (profile.number(group, L"iconMode", icons) && icons >= 0 &&
                 icons <= static_cast<int>(IconMode::Adaptive))
                 space.icon_mode = static_cast<IconMode>(icons);
-            space.name = read(path, group, L"name");
-            space.desktop_folder = read(path, group, L"desktopFolder");
-            space.restore_path = read(path, group, L"restorePath");
-            space.storage_volume = read(path, group, L"storageVolume");
+            space.name = profile.read(group, L"name");
+            space.desktop_folder = profile.read(group, L"desktopFolder");
+            space.restore_path = profile.read(group, L"restorePath");
+            space.storage_volume = profile.read(group, L"storageVolume");
             int sort = 0;
-            if (number(path, group, L"sortBy", sort) && sort >= 0 &&
+            if (profile.number(group, L"sortBy", sort) && sort >= 0 &&
                 sort <= static_cast<int>(SortBy::Modified))
                 space.sort_by = static_cast<SortBy>(sort);
-            space.descending = read(path, group, L"descending") == L"1";
-            space.originally_hidden = read(path, group, L"originallyHidden") == L"1";
-            number(path, group, L"waterRGB", space.custom_rgb);
-            if (!number(path, group, L"expandedSize", space.expanded_size)) {
+            space.descending = profile.read(group, L"descending") == L"1";
+            space.originally_hidden = profile.read(group, L"originallyHidden") == L"1";
+            profile.number(group, L"waterRGB", space.custom_rgb);
+            if (!profile.number(group, L"expandedSize", space.expanded_size)) {
                 int previous = 144;
-                number(path, group, L"size", previous);
+                profile.number(group, L"size", previous);
                 space.expanded_size = MulDiv(previous, 95, 35);
             }
-            space.closed_shape = Shape::decode(read(path, group, L"closedShape"));
-            space.open_shape = Shape::decode(read(path, group, L"openShape"));
-            space.closed_title = TitleStyle::decode(read(path, group, L"closedTitle"), TitleStyle::closed());
-            space.open_title = TitleStyle::decode(read(path, group, L"openTitle"), TitleStyle{});
-            space.id = read(path, group, L"id");
+            space.closed_shape = Shape::decode(profile.read(group, L"closedShape"));
+            space.open_shape = Shape::decode(profile.read(group, L"openShape"));
+            space.closed_title =
+                TitleStyle::decode(profile.read(group, L"closedTitle"), TitleStyle::closed());
+            space.open_title = TitleStyle::decode(profile.read(group, L"openTitle"), TitleStyle{});
+            space.id = profile.read(group, L"id");
             if (space.id.empty())
                 space.id = L"legacy-" + std::to_wstring(i);
             int items = 0, ripple = 0, visible = 0;
-            if (!number(path, group, L"x", space.x) || !number(path, group, L"y", space.y) ||
-                !number(path, group, L"size", space.size) || !number(path, group, L"tint", space.tint) ||
-                !number(path, group, L"transparency", space.transparency) ||
-                !number(path, group, L"blur", space.blur) ||
-                !number(path, group, L"duration", space.duration) ||
-                !number(path, group, L"ripple", ripple) || !number(path, group, L"visible", visible) ||
-                !number(path, group, L"items", items) || items < 0 || items > max_items || ripple < 0 ||
+            if (!profile.number(group, L"x", space.x) || !profile.number(group, L"y", space.y) ||
+                !profile.number(group, L"size", space.size) || !profile.number(group, L"tint", space.tint) ||
+                !profile.number(group, L"transparency", space.transparency) ||
+                !profile.number(group, L"blur", space.blur) ||
+                !profile.number(group, L"duration", space.duration) ||
+                !profile.number(group, L"ripple", ripple) || !profile.number(group, L"visible", visible) ||
+                !profile.number(group, L"items", items) || !profile.plausible(items) || ripple < 0 ||
                 ripple > 1 || visible < 0 || visible > 1)
                 return defaults();
             space.ripple = ripple != 0;
             space.visible = visible != 0;
             for (int j = 0; j < items; ++j) {
                 const auto item_group = group + L".item." + std::to_wstring(j);
-                Item item{read(path, item_group, L"name"), read(path, item_group, L"path"), -1};
-                if (!number(path, item_group, L"sample", item.sample))
+                Item item{profile.read(item_group, L"name"), profile.read(item_group, L"path"), -1};
+                if (!profile.number(item_group, L"sample", item.sample))
                     return defaults();
-                if (item.sample < 0 && target_valid(item.path))
-                    item.name = display_name(item.path);
+                if ((!options.visible_only || space.visible) && item.sample < 0 && target_valid(item.path)) {
+                    if (const auto cached = names.find(item.path); cached != names.end())
+                        item.name = cached->second;
+                    else
+                        item.name =
+                            references.resolve(item.path, GetFileAttributesW(item.path.c_str()), names);
+                }
                 space.items.push_back(std::move(item));
             }
             spaces.push_back(std::move(space));
@@ -394,9 +454,13 @@ Spaces load_spaces(const std::filesystem::path& input, bool* loaded) {
         if (!valid(spaces))
             return defaults();
         for (size_t i = 0; i < spaces.size(); ++i) {
-            refresh_folder(spaces[i], path);
-            if (spaces[i].sort_by == SortBy::Manual)
-                restore_layout(spaces[i], path, section(i));
+            if (options.visible_only && !spaces[i].visible) {
+                spaces[i].items = {};
+                continue;
+            }
+            refresh(spaces[i], path, names);
+            if (spaces[i].sort_by == SortBy::Manual && !restore_layout(spaces[i], path, profile, section(i)))
+                return defaults();
         }
         if (loaded)
             *loaded = true;
@@ -408,104 +472,81 @@ Spaces load_spaces(const std::filesystem::path& input, bool* loaded) {
 bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
     if (input.empty() || !valid(spaces))
         return false;
-    std::filesystem::path temporary;
     try {
         const auto path = std::filesystem::absolute(input);
-        std::filesystem::create_directories(path.parent_path());
-        std::array<wchar_t, MAX_PATH> filename{};
-        if (!GetTempFileNameW(path.parent_path().c_str(), L"wst", 0, filename.data()))
-            return false;
-        temporary = filename.data();
-        HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, TRUNCATE_EXISTING,
-                                  FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) {
-            DeleteFileW(temporary.c_str());
-            return false;
-        }
-        const WORD bom = 0xfeff;
-        DWORD written = 0;
-        bool ok = WriteFile(file, &bom, sizeof(bom), &written, nullptr) && written == sizeof(bom);
-        CloseHandle(file);
-        ok = ok && write_number(temporary, L"WidgetStudio", L"version", 1) &&
-             write_number(temporary, L"WidgetStudio", L"count", static_cast<int>(spaces.size()));
-        for (std::size_t i = 0; ok && i < spaces.size(); ++i) {
+        ProfileWriter out;
+        out.section(L"WidgetStudio");
+        out.number(L"version", 1);
+        out.number(L"count", static_cast<int>(spaces.size()));
+        for (size_t i = 0; i < spaces.size(); ++i) {
             const auto& s = spaces[i];
             const auto group = section(i);
-            // Folder contents are discovered on load. Persist samples and external references only.
+            const auto folder = space_folder(s, path);
+            // Managed contents are rediscovered on load. Save only references and manual placements.
             std::vector<const Item*> links;
-            for (const auto& item : s.items)
-                if (!managed_item(s, item, path))
-                    links.push_back(&item);
-            ok = write_text(temporary, group, L"id", s.id) && write_text(temporary, group, L"name", s.name) &&
-                 write_number(temporary, group, L"x", s.x) && write_number(temporary, group, L"y", s.y) &&
-                 write_number(temporary, group, L"size", s.size) &&
-                 write_text(temporary, group, L"closedShape", s.closed_shape.encode()) &&
-                 write_text(temporary, group, L"openShape", s.open_shape.encode()) &&
-                 write_text(temporary, group, L"closedTitle", s.closed_title.encode()) &&
-                 write_text(temporary, group, L"openTitle", s.open_title.encode()) &&
-                 write_number(temporary, group, L"expandedSize", s.expanded_size) &&
-                 write_number(temporary, group, L"iconMode", static_cast<int>(s.icon_mode)) &&
-                 write_number(temporary, group, L"waterRGB", s.custom_rgb) &&
-                 write_number(temporary, group, L"tint", s.tint) &&
-                 write_number(temporary, group, L"transparency", s.transparency) &&
-                 write_number(temporary, group, L"blur", s.blur) &&
-                 write_number(temporary, group, L"duration", s.duration) &&
-                 write_number(temporary, group, L"ripple", s.ripple) &&
-                 write_number(temporary, group, L"visible", s.visible) &&
-                 write_number(temporary, group, L"items", static_cast<int>(links.size()));
-            int placed = 0;
-            if (!s.restore_path.empty())
-                ok = ok && write_text(temporary, group, L"restorePath", s.restore_path.wstring());
-            if (!s.storage_volume.empty())
-                ok = ok && write_text(temporary, group, L"storageVolume", s.storage_volume.wstring());
-            if (s.sort_by != SortBy::Manual)
-                ok = ok && write_number(temporary, group, L"sortBy", static_cast<int>(s.sort_by)) &&
-                     write_number(temporary, group, L"descending", s.descending);
-            if (!s.desktop_folder.empty())
-                ok = ok && write_text(temporary, group, L"desktopFolder", s.desktop_folder.wstring()) &&
-                     write_number(temporary, group, L"originallyHidden", s.originally_hidden);
-            for (size_t j = 0; ok && j < s.items.size(); ++j) {
+            std::vector<size_t> placed;
+            for (size_t j = 0; j < s.items.size(); ++j) {
                 const auto& item = s.items[j];
+                if (!in_folder(item, folder))
+                    links.push_back(&item);
+                if (item.placement != Placement{})
+                    placed.push_back(j);
+            }
+            out.section(group);
+            out.text(L"id", s.id);
+            out.text(L"name", s.name);
+            out.number(L"x", s.x);
+            out.number(L"y", s.y);
+            out.number(L"size", s.size);
+            out.text(L"closedShape", s.closed_shape.encode());
+            out.text(L"openShape", s.open_shape.encode());
+            out.text(L"closedTitle", s.closed_title.encode());
+            out.text(L"openTitle", s.open_title.encode());
+            out.number(L"expandedSize", s.expanded_size);
+            out.number(L"iconMode", static_cast<int>(s.icon_mode));
+            out.number(L"waterRGB", s.custom_rgb);
+            out.number(L"tint", s.tint);
+            out.number(L"transparency", s.transparency);
+            out.number(L"blur", s.blur);
+            out.number(L"duration", s.duration);
+            out.number(L"ripple", s.ripple);
+            out.number(L"visible", s.visible);
+            out.number(L"items", static_cast<int>(links.size()));
+            if (!s.restore_path.empty())
+                out.text(L"restorePath", s.restore_path.wstring());
+            if (!s.storage_volume.empty())
+                out.text(L"storageVolume", s.storage_volume.wstring());
+            if (s.sort_by != SortBy::Manual) {
+                out.number(L"sortBy", static_cast<int>(s.sort_by));
+                out.number(L"descending", s.descending);
+            }
+            if (!s.desktop_folder.empty()) {
+                out.text(L"desktopFolder", s.desktop_folder.wstring());
+                out.number(L"originallyHidden", s.originally_hidden);
+            }
+            if (!placed.empty()) {
+                out.number(L"placements", static_cast<int>(placed.size()));
+                out.number(L"contourLayout", 1);
+            }
+            for (size_t j = 0; j < placed.size(); ++j) {
+                const auto& item = s.items[placed[j]];
                 const auto& p = item.placement;
-                if (p == Placement{})
-                    continue;
-                const auto key = group + L".placement." + std::to_wstring(placed++);
-                ok = write_text(temporary, key, L"item", placement_id(s, item, path)) &&
-                     write_number(temporary, key, L"x", p.x) && write_number(temporary, key, L"y", p.y) &&
-                     write_number(temporary, key, L"slot", p.ordered ? static_cast<int>(j) : -1);
+                out.section(group + L".placement." + std::to_wstring(j));
+                out.text(L"item", placement_id(folder, item));
+                out.number(L"x", p.x);
+                out.number(L"y", p.y);
+                out.number(L"slot", p.ordered ? static_cast<int>(placed[j]) : -1);
             }
-            if (placed)
-                ok = ok && write_number(temporary, group, L"placements", placed) &&
-                     write_number(temporary, group, L"contourLayout", 1);
-            for (std::size_t j = 0; ok && j < links.size(); ++j) {
-                const auto item_group = group + L".item." + std::to_wstring(j);
+            for (size_t j = 0; j < links.size(); ++j) {
                 const auto& item = *links[j];
-                ok = write_text(temporary, item_group, L"name", item.name) &&
-                     write_text(temporary, item_group, L"path", item.path) &&
-                     write_number(temporary, item_group, L"sample", item.sample);
+                out.section(group + L".item." + std::to_wstring(j));
+                out.text(L"name", item.name);
+                out.text(L"path", item.path);
+                out.number(L"sample", item.sample);
             }
         }
-        // Profile cache flush returns zero even on success; verify the file handle below.
-        WritePrivateProfileStringW(nullptr, nullptr, nullptr, temporary.c_str());
-        file = CreateFileW(temporary.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE)
-            ok = false;
-        else {
-            LARGE_INTEGER bytes{};
-            ok = FlushFileBuffers(file) && ok;
-            ok = GetFileSizeEx(file, &bytes) && bytes.QuadPart <= max_config_bytes && ok;
-            CloseHandle(file);
-        }
-        if (ok)
-            ok = MoveFileExW(temporary.c_str(), path.c_str(),
-                             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
-        if (!ok)
-            DeleteFileW(temporary.c_str());
-        return ok;
+        return out.save(path);
     } catch (const std::filesystem::filesystem_error&) {
-        if (!temporary.empty())
-            DeleteFileW(temporary.c_str());
         return false;
     }
 }
@@ -520,10 +561,6 @@ bool add_file(Space& space, const std::wstring& input) {
     for (const auto& item : space.items)
         if (!item.path.empty() && _wcsicmp(item.path.c_str(), normalized.c_str()) == 0)
             return false;
-    const auto real_count = std::count_if(space.items.begin(), space.items.end(),
-                                          [](const Item& item) { return item.sample < 0; });
-    if (real_count >= max_items)
-        return false;
     auto name = display_name(path);
     if (name.empty())
         name = normalized;

@@ -1,4 +1,4 @@
-#include "spaces.hpp"
+#include "folder_index.hpp"
 #include <windows.h>
 #include <algorithm>
 
@@ -16,11 +16,12 @@ struct Key {
     std::wstring extension;
 };
 } // namespace
-void sort_items(Space& space, SortBy by, bool descending) {
+void sort_items(Space& space, SortBy by, bool descending) { sort_indexed(space, by, descending, {}); }
+bool sort_indexed(Space& space, SortBy by, bool descending, const FolderIndex& files) {
     space.sort_by = by;
     space.descending = descending && by != SortBy::Manual;
     if (by == SortBy::Manual)
-        return;
+        return false;
     auto& items = space.items;
     std::vector<Key> keys;
     keys.reserve(items.size());
@@ -29,7 +30,15 @@ void sort_items(Space& space, SortBy by, bool descending) {
         const auto& item = items[i];
         Key key{i, false, 0, {}};
         WIN32_FILE_ATTRIBUTE_DATA data{};
-        if (!item.path.empty() && GetFileAttributesExW(item.path.c_str(), GetFileExInfoStandard, &data)) {
+        if (const auto found = files.find(item.path); found != files.end()) {
+            const auto& file = found->second;
+            key.directory = (file.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if (by == SortBy::Modified)
+                key.value = file.modified;
+            if (by == SortBy::Size)
+                key.value = file.size;
+        } else if (!item.path.empty() &&
+                   GetFileAttributesExW(item.path.c_str(), GetFileExInfoStandard, &data)) {
             key.directory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             if (by == SortBy::Modified)
                 key.value = (ULONGLONG(data.ftLastWriteTime.dwHighDateTime) << 32) |
@@ -56,6 +65,14 @@ void sort_items(Space& space, SortBy by, bool descending) {
             order = compare_text(left.path, right.path);
         return descending ? order > 0 : order < 0;
     });
+    bool reordered = false;
+    for (size_t i = 0; i < keys.size(); ++i)
+        if (keys[i].index != i || items[i].placement != Placement{}) {
+            reordered = true;
+            break;
+        }
+    if (!reordered)
+        return false;
     std::vector<Item> sorted;
     sorted.reserve(items.size());
     for (const auto& key : keys) {
@@ -64,5 +81,6 @@ void sort_items(Space& space, SortBy by, bool descending) {
         sorted.push_back(std::move(item));
     }
     items = std::move(sorted);
+    return true;
 }
 } // namespace studio

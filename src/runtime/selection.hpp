@@ -1,22 +1,20 @@
 #pragma once
 #include "graphics/layout.hpp"
 #include <algorithm>
-#include <bitset>
 #include <cmath>
 
 namespace studio {
 struct Selection {
-    using Bits = std::bitset<max_items>;
     int anchor = -1;
     int focus = -1;
-    Bits before;
+    ItemFlags before;
     void reset(Frame& f) {
         f.selected.reset();
         f.marquee = {};
         anchor = focus = -1;
     }
     void select(Frame& f, int index, bool ctrl = false, bool shift = false) {
-        if (index < 0 || index >= max_items) {
+        if (index < 0) {
             if (!ctrl && !shift)
                 reset(f);
             return;
@@ -34,8 +32,7 @@ struct Selection {
     }
     void all(Frame& f, int count) {
         reset(f);
-        for (int i = 0; i < count; ++i)
-            f.selected.set(i);
+        f.selected.select_all(count);
         if (count > 0)
             anchor = focus = 0;
     }

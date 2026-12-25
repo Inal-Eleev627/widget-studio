@@ -1,0 +1,94 @@
+# Performance tests
+
+Run from the repository root in an interactive Windows x64 session with the [build tools](../README.md#build-from-source) installed. Close other benchmarks first.
+
+```powershell
+.\benchmarks\run.ps1
+.\benchmarks\run.ps1 -CompareBaseline -Stress -Idle
+```
+
+The switches are independent.
+
+| Switch | Workload |
+| --- | --- |
+| None | Build the manual `studio_bench` target and run the current Release build |
+| `-CompareBaseline` | Export commit `14ac4c7` (0.6.1) from local Git, compile it with the same harness and compare both builds. Requires that commit in the clone. The older writer can take several minutes. |
+| `-Stress` | Also run the current version with 10,000 files, a 100,000-item in-memory list and 48 hidden test windows |
+| `-Idle` | Measure two stationary widgets for 60 seconds per build |
+
+Results go to `out/benchmarks/`. The comparison writes `baseline.csv`, `current.csv`, `ui-runs.csv` and `comparison.csv`. A speedup above 1 means a lower median time. Optional outputs are `stress.csv` and one idle JSON report per build. Each baseline build uses a fresh subdirectory under `out/benchmarks/`. The test cleans up its own temporary file collection. It leaves the build directories and reports for inspection.
+
+To rerun an individual workload after building, use the commands below.
+
+```powershell
+$bin = ".\out\windows-x64\bin\Release"
+& "$bin\studio_bench.exe"
+& "$bin\studio_bench.exe" --ui-only
+& "$bin\studio_bench.exe" --stress
+& "$bin\WidgetRuntime.exe" --idle-test | Out-String
+```
+
+## Method
+
+Use `--ui-only` for repeated viewport, editor and window measurements without storage operations. With `-CompareBaseline`, `compare-ui.ps1` runs five pairs, alternating which build goes first. For UI workloads, `summarize.ps1` takes the median of the five medians and the median of the five p95 values from `ui-runs.csv`. The two individual full runs supply the storage results.
+
+The harness warms up each operation once. It reports the median and nearest-rank p95 of elapsed time per operation in microseconds. The CSV includes sample counts. Very short operations use batches of 25, 50 or 500. With fewer than 20 samples the p95 is the slowest sample. Counts are single observations.
+
+- **Storage** uses 16 spaces, one with 1,024 small numbered text files. Discovery starts with an empty model on a warm filesystem. The unchanged refresh keeps the list. Size sorting reuses the same directory. The manual-order test explicitly saves a slot for every item. The load checks include a comparison with the expected model. Fixture creation and cleanup are outside the timings.
+- **Viewport** uses an 800-pixel canvas with 52 visible cells. Each iteration configures the grid, scrolls and hit-tests the first visible item. Select all includes counting the result.
+- **Editor** checks eight status labels with 1,024 items each. The merge combines 256 in-memory spaces with an outstanding draft.
+- **Runtime** uses the actual hidden test host. The unchanged reload measures window reconciliation, excluding disk I/O. Frame measurements time CPU-side submission for nine sample icons, including any driver waits. The transition advances in fixed 1/60-second simulation steps. These timings do not measure displayed FPS or GPU time.
+- **Resources** count composition surface pixels across 16 collapsed drops. The baseline uses the full square per window. The new build reports actual allocated surface dimensions. Driver allocations, the shared render target and other graphics memory are outside this count.
+- **Stress** scrolls 14 viewports of real files and checks cache eviction, request bounds and release on detach. The 100,000-item navigation test uses an independent synthetic list.
+- **Idle** uses one open and one closed drop with nine samples each. Windows process counters report CPU time, working set and private bytes. CPU time has finite resolution.
+
+## Results for 0.7.0
+
+Compared with 0.6.1 (`14ac4c7`) on 2026-12-25. [Raw measurements](results/0.7.0) include all five UI pairs, both full runs, the stress run and the idle reports. Recompute the comparison without compiling either build.
+
+```powershell
+.\benchmarks\summarize.ps1 -Reports .\benchmarks\results\0.7.0 | Format-Table -AutoSize
+```
+
+Release x64, MSVC 19.51.36260.0, Windows SDK 10.0.26100.0, Windows build 26300, Balanced power plan. Intel Core Ultra 9 275HX, Intel Graphics 32.0.101.8860 and NVIDIA GeForce RTX 5060 Laptop GPU 32.0.16.1656. The display ran at 2560 × 1600, 165 Hz, 150% scaling. Both versions used hardware Direct3D 11 and DirectComposition in hidden windows.
+
+### Storage
+
+Elapsed time in milliseconds for 1,024 local text files. Files with custom Shell names, shortcuts, folders and network storage can have different costs.
+
+| Operation | 0.6.1 median | 0.7.0 median | 0.6.1 p95 | 0.7.0 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Discover files | 872.802 | 2.090 | 881.925 | 2.175 |
+| Refresh unchanged folder | 18.559 | 0.876 | 21.086 | 0.901 |
+| Refresh and sort by size | 33.041 | 1.274 | 34.325 | 1.320 |
+| Save 16 spaces | 553.161 | 1.612 | 567.945 | 2.614 |
+| Load 16 spaces and contents | 870.640 | 2.346 | 877.640 | 2.403 |
+| Save every manual position | 29,328.607 | 2.109 | 32,553.931 | 2.383 |
+| Reload every manual position | 1,497.053 | 4.142 | 1,557.242 | 4.378 |
+
+The manual-order case exercises a separate saved position for every file. The old writer updated the profile one field at a time. The new writer assembles the file in memory, flushes it once and replaces the previous file. Ordinary folder contents are discovered from disk on load.
+
+### Interaction and rendering
+
+Elapsed time in microseconds, aggregated across the five pairs.
+
+| Operation | 0.6.1 median | 0.7.0 median | 0.6.1 p95 | 0.7.0 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Scroll and hit-test | 0.178 | 0.153 | 0.179 | 0.153 |
+| Select and count 1,024 items | 1.008 | 0.012 | 1.020 | 0.012 |
+| Compute eight status labels | 56.900 | 1.106 | 65.638 | 1.110 |
+| Merge 256 spaces | 456.7 | 199.4 | 507.1 | 250.5 |
+| Reconcile 16 unchanged windows | 66,382.0 | 8.3 | 70,724.2 | 26.6 |
+| Submit an open frame | 590.0 | 466.0 | 1,074.8 | 802.6 |
+| Advance the transition one step | 323.0 | 306.4 | 694.7 | 677.6 |
+
+Frame timings varied. One of the five transition pairs was slower in 0.7.0, as were both frame measurements in the individual full run. The unchanged-window result isolates the cost of retaining existing windows instead of recreating them. Loading settings and checking folders take additional time.
+
+### Resources and large collections
+
+- Sixteen collapsed drops on 590-pixel canvases used 763,680 composition pixels, down from 5,569,600 (86.3% smaller). Hiding all spaces released all 16 layers.
+- Both idle runs recorded zero additional draws and zero measurable CPU time over 60 seconds. Working set went from 75.82 to 76.02 MiB in 0.6.1 and from 76.06 to 76.15 MiB in 0.7.0. Private memory ended at 57.62 MiB in both runs.
+- With 10,000 files, discovery took 23.40 ms and unchanged refresh took 17.12 ms at the median. Saving all positions produced a 1,424,186-byte profile. Reloading it took 36.60 ms.
+- The 14-page scroll reached 512 cached icons, 52 pending requests and 216 evictions. Detaching the final window released the cache and pending requests.
+- The separate 100,000-item list displayed 52 cells. Scrolling and hit testing took 0.121 µs at the median. The runtime created 48 hidden test windows and applied a change to one space.
+- Five hardware-rendered frames matched 0.6.1 byte for byte, covering the closed, intermediate, open, square and triangle states.

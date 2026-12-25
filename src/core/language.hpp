@@ -135,7 +135,6 @@ inline constexpr Text package_error{
 inline constexpr Text upgrade_error{
     L"Не удалось переключить версию Widget Studio. Завершите действия в предыдущей версии и повторите запуск.",
     L"Could not switch Widget Studio versions. Finish any work in the previous version and try again."};
-inline constexpr Text space_limit{L"Максимум 16 пространств", L"Limit of 16 spaces"};
 inline constexpr Text remove_prompt{L"Удалить пространство из студии? Файлы останутся на диске.",
                                     L"Remove this space from Studio? Your files will remain on disk."};
 inline constexpr Text file_location{L"\n\nПапка с файлами:\n", L"\n\nFolder location:\n"};

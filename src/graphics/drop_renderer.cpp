@@ -3,9 +3,9 @@
 #include "icon_plan.hpp"
 #include "lights.hpp"
 #include "contour.hpp"
+#include "lru_cache.hpp"
 #include <d3d11.h>
 #include <dcomp.h>
-#include <numbers>
 #include <d2d1_1.h>
 #include <dwrite.h>
 #include <shellapi.h>
@@ -52,7 +52,7 @@ struct Vec4 {
     float x = 0, y = 0, z = 0, w = 0;
 };
 struct Blob {
-    Vec4 box, shade;
+    Vec4 box, shade, rotation;
 };
 struct Params {
     Vec4 state, pointer, accent, mapping, geometry;
@@ -62,10 +62,14 @@ struct Params {
 struct Pose {
     float x, y, scale, opacity, angle;
 };
+float icon_progress(int index, float progress) {
+    const int phase = ((index % 9) * 5) % 9;
+    return smooth(.04f + .019f * phase, .77f + .018f * phase, progress);
+}
 Pose pose(int i, int n, float t, const Frame* frame = nullptr) {
     auto [x, y, k] = frame ? water::slot(*frame, n, i) : water::slot(n, i);
     auto a = water::pigments[i % 9];
-    const float u = smooth(.04f + .019f * ((i * 5) % 9), .77f + .018f * ((i * 5) % 9), t);
+    const float u = icon_progress(i, t);
     const float arc = std::sin(u * 3.141593f), turn = arc * (.49f + .07f * (i % 5));
     const float px = std::lerp(a.x, x - 400, u), py = std::lerp(a.y, y - 400, u);
     return {400 + px * std::cos(turn) - py * std::sin(turn), 400 + py * std::cos(turn) + px * std::sin(turn),
@@ -82,27 +86,42 @@ class ShellIcons {
         std::vector<HWND> listeners;
         Icon icon{nullptr, DestroyIcon};
         bool ready = false;
+        uint64_t generation = 0;
     };
-    std::mutex mutex;
+    struct Work {
+        std::wstring path;
+        uint64_t generation;
+    };
+    mutable std::mutex mutex;
     std::condition_variable_any available;
     std::unordered_map<std::wstring, Request> requests;
-    std::deque<std::wstring> work;
+    std::unordered_set<HWND> capacity_waiters;
+    std::deque<Work> work;
+    uint64_t next_generation = 0;
     std::jthread worker;
+    void capacity_available() {
+        if (requests.size() >= 256)
+            return;
+        for (auto window : capacity_waiters)
+            PostMessageW(window, icon_ready, 0, 0);
+        capacity_waiters.clear();
+    }
     void process(std::stop_token stop) {
         Apartment com;
         while (!stop.stop_requested()) {
             std::unique_lock lock(mutex);
             if (!available.wait(lock, stop, [&] { return !work.empty(); }))
                 return;
-            auto path = std::move(work.front());
+            auto current = std::move(work.front());
             work.pop_front();
             lock.unlock();
             SHFILEINFOW data{};
-            SHGetFileInfoW(path.c_str(), 0, &data, sizeof(data), SHGFI_ICON | SHGFI_LARGEICON);
+            SHGetFileInfoW(current.path.c_str(), 0, &data, sizeof(data), SHGFI_ICON | SHGFI_LARGEICON);
             Icon image(data.hIcon, DestroyIcon);
             lock.lock();
-            auto it = requests.find(path);
-            if (it == requests.end())
+            auto it = requests.find(current.path);
+            // A cancelled path may already have a newer request for another viewport.
+            if (it == requests.end() || it->second.generation != current.generation)
                 continue;
             it->second.icon = std::move(image);
             it->second.ready = true;
@@ -114,30 +133,54 @@ class ShellIcons {
   public:
     bool take(const std::wstring& path, HWND window, HICON& icon) {
         std::lock_guard lock(mutex);
-        if (requests.size() >= 1024 && !requests.contains(path))
+        if (requests.size() >= 256 && !requests.contains(path)) {
+            capacity_waiters.insert(window);
             return false;
+        }
         auto [it, inserted] = requests.try_emplace(path);
         auto& pending = it->second;
         if (pending.ready) {
             icon = pending.icon.release();
             requests.erase(it);
+            capacity_available();
             return true;
         }
         auto& waiting = pending.listeners;
         if (std::find(waiting.begin(), waiting.end(), window) == waiting.end())
             waiting.push_back(window);
         if (inserted) {
-            work.push_back(path);
+            pending.generation = ++next_generation;
+            work.push_back({path, pending.generation});
             if (!worker.joinable())
                 worker = std::jthread([this](std::stop_token stop) { process(stop); });
             available.notify_one();
         }
         return false;
     }
+    void retain(HWND window, const std::unordered_set<std::wstring>& visible) {
+        std::lock_guard lock(mutex);
+        if (visible.empty())
+            capacity_waiters.erase(window);
+        std::erase_if(requests, [&](auto& entry) {
+            if (!visible.contains(entry.first))
+                std::erase(entry.second.listeners, window);
+            return entry.second.listeners.empty();
+        });
+        std::erase_if(work, [&](const Work& queued) {
+            const auto it = requests.find(queued.path);
+            return it == requests.end() || it->second.generation != queued.generation;
+        });
+        capacity_available();
+    }
+    size_t size() const {
+        std::lock_guard lock(mutex);
+        return requests.size();
+    }
     void clear() {
         std::lock_guard lock(mutex);
         requests.clear();
         work.clear();
+        capacity_waiters.clear();
     }
 };
 Image decode(IWICImagingFactory* codec, IWICBitmapSource* src, UINT limit = 2048) {
@@ -177,7 +220,8 @@ struct Renderer::Impl {
         ComPtr<IDCompositionTarget> tree;
         ComPtr<IDCompositionVisual> visual;
         ComPtr<IDCompositionSurface> pixels;
-        int size = 0;
+        int width = 0, height = 0;
+        LONG left = 0, top = 0;
         float spread = -1.f;
     };
     ComPtr<IDCompositionDevice> compositor;
@@ -189,7 +233,28 @@ struct Renderer::Impl {
     ComPtr<IDWriteFactory> write;
     ComPtr<IDWriteTextFormat> title, label, empty, file_label;
     ComPtr<ID2D1Bitmap> samples;
-    std::unordered_map<std::wstring, ComPtr<ID2D1Bitmap>> icons;
+    LruCache<std::wstring, ComPtr<ID2D1Bitmap>> icons{512};
+    std::unordered_map<HWND, std::unordered_set<std::wstring>> visible_icons;
+    uint64_t icon_hits = 0, icon_misses = 0;
+    void visibility(HWND window, std::unordered_set<std::wstring> visible) {
+        // Requests belong to the viewport that asked for them, never to the directory.
+        auto found = visible_icons.find(window);
+        if (found == visible_icons.end() && visible.empty())
+            return;
+        if (found != visible_icons.end() && found->second == visible)
+            return;
+        shell.retain(window, visible);
+        if (visible.empty())
+            visible_icons.erase(window);
+        else
+            visible_icons[window] = std::move(visible);
+        std::unordered_set<std::wstring> protected_paths;
+        for (const auto& entry : visible_icons)
+            protected_paths.insert(entry.second.begin(), entry.second.end());
+        icons.protect(std::move(protected_paths));
+        if (visible_icons.empty())
+            icons.clear();
+    }
     ShellIcons shell;
     bool software = false;
     int side = 0;
@@ -340,11 +405,11 @@ struct Renderer::Impl {
         return d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &canvas);
     }
     ID2D1Bitmap* icon(const std::wstring& path, HWND window) {
-        auto it = icons.find(path);
-        if (it != icons.end())
-            return it->second.Get();
-        if (icons.size() >= 1024)
-            icons.clear();
+        if (auto* cached = icons.find(path)) {
+            ++icon_hits;
+            return cached->Get();
+        }
+        ++icon_misses;
         ComPtr<ID2D1Bitmap> image;
         HICON handle{};
         if (!window || !shell.take(path, window, handle))
@@ -356,29 +421,39 @@ struct Renderer::Impl {
             if (SUCCEEDED(hr))
                 image = bitmap(decode(codec.Get(), src.Get()));
         }
-        return icons.emplace(path, std::move(image)).first->second.Get();
+        auto* result = image.Get();
+        icons.insert(path, std::move(image));
+        return result;
     }
+    struct TextBlock {
+        IDWriteTextFormat* style;
+        float width;
+        ComPtr<IDWriteTextLayout> layout;
+    };
+    LruCache<std::wstring, TextBlock> labels_cache{256};
+    size_t text_layouts = 0;
     void text(const std::wstring& name, IDWriteTextFormat* style, float x, float y, float width,
               float alpha) {
         if (alpha <= 0)
             return;
-        auto block = D2D1::RectF(x - width / 2, y - 31, x + width / 2, y + 31);
-        if (style == file_label.Get()) {
-            block.top = y - 12;
-            block.bottom = block.top + 44;
+        const bool file = style == file_label.Get();
+        const auto* cached = labels_cache.find(name);
+        if (!cached || cached->style != style || cached->width != width) {
+            TextBlock block{style, width, {}};
+            require(write->CreateTextLayout(name.c_str(), static_cast<UINT>(name.size()), style, width,
+                                            file ? 44.f : 62.f, &block.layout));
+            labels_cache.insert(name, std::move(block));
+            cached = labels_cache.find(name);
+            ++text_layouts;
         }
-        auto output = [&] {
-            canvas->DrawTextW(name.c_str(), static_cast<UINT>(name.size()), style, block, brush.Get(),
-                              D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        auto output = [&](float offset) {
+            canvas->DrawTextLayout({x - width / 2, y - (file ? 12.f : 31.f) + offset}, cached->layout.Get(),
+                                   brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         };
         brush->SetColor(D2D1::ColorF(.06f, .11f, .18f, .65f * alpha));
-        block.top += 2;
-        block.bottom += 2;
-        output();
-        block.top -= 2;
-        block.bottom -= 2;
+        output(2.f);
         brush->SetColor(D2D1::ColorF(1.f, 1.f, 1.f, alpha));
-        output();
+        output(0.f);
     }
     struct Caption {
         TitleStyle style;
@@ -465,6 +540,29 @@ struct Renderer::Impl {
     }
     void content(const Space& s, const Frame& f) {
         const float u = f.progress;
+        const int count = static_cast<int>(s.items.size());
+        if (f.notify) {
+            const auto prior = visible_icons.find(f.notify);
+            size_t visible_count = 0;
+            bool unchanged = true;
+            auto each_visible = [&](auto visit) {
+                if (u > .24f)
+                    for (int i = f.first(count), end = f.last(count); i < end; ++i)
+                        if (s.items[i].sample < 0 && smooth(.39f, .94f, icon_progress(i, u)) > 0)
+                            visit(s.items[i].path);
+            };
+            each_visible([&](const std::wstring& path) {
+                ++visible_count;
+                unchanged = unchanged && prior != visible_icons.end() && prior->second.contains(path);
+            });
+            const size_t previous_count = prior == visible_icons.end() ? 0 : prior->second.size();
+            if (!unchanged || visible_count != previous_count) {
+                std::unordered_set<std::wstring> visible;
+                visible.reserve(visible_count);
+                each_visible([&](const std::wstring& path) { visible.insert(path); });
+                visibility(f.notify, std::move(visible));
+            }
+        }
         if (u <= .24f) {
             canvas->BeginDraw();
             canvas->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -598,7 +696,11 @@ struct Renderer::Impl {
         Params values{};
         const float u = f.progress, m = 800.f / side;
         values.state = {water::spread(u), u, (s.transparency - 65) / 65.f, s.blur / 18.f};
-        values.geometry = {f.zoom, f.custom ? 1.f : 0.f, 0, 0};
+        constexpr float closed = *std::max_element(water::rest.begin(), water::rest.end());
+        constexpr float open = *std::max_element(water::open.begin(), water::open.end());
+        const auto outer = f.custom ? *std::max_element(f.contour.begin(), f.contour.end())
+                                    : std::lerp(closed, open, values.state.x);
+        values.geometry = {f.zoom, f.custom ? 1.f : 0.f, outer, 0};
         if (f.custom)
             values.contour = f.contour;
         values.pointer = {(f.hover.x * m - 400) / f.zoom, (f.hover.y * m - 400) / f.zoom,
@@ -627,6 +729,14 @@ struct Renderer::Impl {
                                   (f.backdrop.top - r.top + (sh - h) * .5f) / sh, side / sw, side / sh};
             }
         }
+        static const auto rotations = [] {
+            std::array<Vec4, 9> result{};
+            for (size_t i = 0; i < result.size(); ++i) {
+                const auto angle = water::pigments[i].angle;
+                result[i] = {std::sin(angle), std::cos(angle), 0, 0};
+            }
+            return result;
+        }();
         const int n = static_cast<int>(s.items.size());
         for (int i = 0; i < 9; ++i) {
             const auto& a = water::pigments[i];
@@ -634,7 +744,7 @@ struct Renderer::Impl {
             const float k = .7f + .3f * values.state.w;
             const float power = (i < n ? 1.f : .0f) * (1 - v.opacity);
             values.lights[i] = {{v.x - 400, v.y - 400, a.w * k, a.h * k},
-                                {a.r * power, a.g * power, a.b * power, a.angle}};
+                                {a.r * power, a.g * power, a.b * power, 0}, rotations[i]};
         }
         return values;
     }
@@ -673,22 +783,51 @@ struct Renderer::Impl {
             require(layer.tree->SetRoot(layer.visual.Get()));
         }
         paint(s, f);
-        if (layer.size != side) {
+        const auto& rays = water::directions();
+        RECT bounds{0, 0, side, side};
+        if (f.progress == 0) {
+            bounds = {side, side, 0, 0};
+            for (int i = 0; i < 128; ++i) {
+                const float r = studio::radius(f, i) * f.zoom * side / 800.f;
+                const float x = side * .5f + rays[i].x * r;
+                const float y = side * .5f + rays[i].y * r;
+                bounds.left = std::min(bounds.left, static_cast<LONG>(std::floor(x)) - 3);
+                bounds.top = std::min(bounds.top, static_cast<LONG>(std::floor(y)) - 3);
+                bounds.right = std::max(bounds.right, static_cast<LONG>(std::ceil(x)) + 3);
+                bounds.bottom = std::max(bounds.bottom, static_cast<LONG>(std::ceil(y)) + 3);
+            }
+            bounds.left = std::max(0L, bounds.left);
+            bounds.top = std::max(0L, bounds.top);
+            bounds.right = std::min(static_cast<LONG>(side), bounds.right);
+            bounds.bottom = std::min(static_cast<LONG>(side), bounds.bottom);
+        }
+        const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+        if (layer.width != width || layer.height != height) {
             layer.pixels.Reset();
-            require(compositor->CreateSurface(side, side, DXGI_FORMAT_B8G8R8A8_UNORM,
+            require(compositor->CreateSurface(width, height, DXGI_FORMAT_B8G8R8A8_UNORM,
                                               DXGI_ALPHA_MODE_PREMULTIPLIED, &layer.pixels));
             require(layer.visual->SetContent(layer.pixels.Get()));
-            layer.size = side;
+            layer.width = width;
+            layer.height = height;
             layer.spread = -1.f;
+        }
+        if (layer.left != bounds.left || layer.top != bounds.top) {
+            require(layer.visual->SetOffsetX(static_cast<float>(bounds.left)));
+            require(layer.visual->SetOffsetY(static_cast<float>(bounds.top)));
+            layer.left = bounds.left;
+            layer.top = bounds.top;
         }
         POINT offset{};
         ComPtr<IDXGISurface> surface_update;
         require(layer.pixels->BeginDraw(nullptr, IID_PPV_ARGS(&surface_update), &offset));
         ComPtr<ID3D11Texture2D> destination;
         const HRESULT result = surface_update.As(&destination);
-        if (SUCCEEDED(result))
+        if (SUCCEEDED(result)) {
+            const D3D11_BOX source{static_cast<UINT>(bounds.left),  static_cast<UINT>(bounds.top),    0,
+                                   static_cast<UINT>(bounds.right), static_cast<UINT>(bounds.bottom), 1};
             context->CopySubresourceRegion(destination.Get(), 0, offset.x, offset.y, 0, target.Get(), 0,
-                                           nullptr);
+                                           width == side && height == side ? nullptr : &source);
+        }
         destination.Reset();
         surface_update.Reset();
         require(layer.pixels->EndDraw());
@@ -701,10 +840,10 @@ struct Renderer::Impl {
             return;
         POINT outline[128]{};
         for (int i = 0; i < 128; ++i) {
-            const float a = i * (std::numbers::pi_v<float> / 64.f);
-            const float r = studio::radius(f, i) * f.zoom * side / 800.f + 1;
-            outline[i] = {std::lround(side * .5f + std::cos(a) * r),
-                          std::lround(side * .5f + std::sin(a) * r)};
+            const float radius = f.custom ? f.contour[i] : std::lerp(water::rest[i], water::open[i], spread);
+            const float r = radius * f.zoom * side / 800.f + 1;
+            outline[i] = {std::lround(side * .5f + rays[i].x * r),
+                          std::lround(side * .5f + rays[i].y * r)};
         }
         HRGN region = CreatePolygonRgn(outline, 128, WINDING);
         if (!region || !SetWindowRgn(window, region, TRUE)) {
@@ -744,9 +883,29 @@ struct Renderer::Impl {
 Renderer::Renderer() = default;
 Renderer::~Renderer() = default;
 bool Renderer::software() const { return p && p->software; }
+Renderer::CacheStats Renderer::cache_stats() const {
+    if (!p)
+        return {};
+    size_t pixels = 0;
+    for (const auto& layer : p->layers)
+        pixels += static_cast<size_t>(layer.second.width) * layer.second.height;
+    return {p->icons.size(), p->shell.size(),      p->layers.size(), p->icon_hits,
+            p->icon_misses,  p->icons.evictions(), pixels,           p->text_layouts};
+}
 void Renderer::detach(HWND window) {
-    if (p)
+    if (p) {
+        p->visibility(window, {});
         p->layers.erase(window);
+        if (p->layers.empty()) {
+            p->labels_cache.clear();
+            p->canvas->SetTarget(nullptr);
+            p->surface.Reset();
+            p->view.Reset();
+            p->target.Reset();
+            p->stage.Reset();
+            p->side = 0;
+        }
+    }
 }
 bool Renderer::present(HWND window, const Space& space, const Frame& frame) {
     if (!window || frame.side <= 0 || frame.side > 8192)
@@ -766,6 +925,7 @@ void Renderer::reset_background() {
     if (p) {
         p->scene.Reset();
         p->icons.clear();
+        p->visible_icons.clear();
         p->shell.clear();
     }
 }

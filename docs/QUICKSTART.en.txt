@@ -1,4 +1,4 @@
-Widget Studio 0.6.1  /  Windows x64
+Widget Studio 0.7.0  /  Windows x64
 
 Turn a folder into a drop
 
@@ -71,5 +71,6 @@ F2 renames, Delete removes and Alt+Enter opens properties. Right-click a file
 for the Windows menu or the water for the space menu. Ctrl+Shift+N creates
 a folder. F5 refreshes the contents.
 
-Up to 16 spaces, 1024 items per space. Open space folder shows all files.
+There is no fixed count limit for spaces or files. Use Home and End or Page Up
+and Page Down in the editor list. Open space folder shows the directory in Explorer.
 Data is stored in %LOCALAPPDATA%\WidgetStudio. Automatic startup is off.

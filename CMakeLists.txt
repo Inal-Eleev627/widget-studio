@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(WidgetStudio VERSION 0.6.1 LANGUAGES CXX)
+project(WidgetStudio VERSION 0.7.0 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
     set_property(GLOBAL PROPERTY USE_FOLDERS ON)
@@ -63,6 +63,7 @@ if(BUILD_TESTING)
     add_test(NAME drop.motion COMMAND drop_motion_tests)
     if(WIN32)
         add_subdirectory(tests/windows)
+        add_subdirectory(benchmarks)
     endif()
 endif()
 

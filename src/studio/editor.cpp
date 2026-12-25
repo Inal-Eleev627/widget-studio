@@ -26,6 +26,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace {
 using namespace Gdiplus;
@@ -71,6 +73,7 @@ enum Action {
     Eye = 300
 };
 enum class Phase { Applied, Modified, Draft };
+constexpr int visible_spaces = 8;
 enum class NumericField {
     None,
     ClosedDiameter,
@@ -86,15 +89,24 @@ struct Model {
     Phase phase(size_t index) const {
         if (originals.at(index).id.empty())
             return Phase::Draft;
-        return spaces.at(index) == originals[index] ? Phase::Applied : Phase::Modified;
+        // Contents belong to the folder. The badge describes widget settings only.
+        return originals[index] == static_cast<const studio::SpaceSettings&>(spaces.at(index))
+                   ? Phase::Applied : Phase::Modified;
     }
     studio::Spaces spaces;
-    studio::Spaces originals;
+    std::vector<studio::SpaceSettings> originals;
     std::vector<std::wstring> removed;
     size_t selected = 0;
     int tab = 0;
     bool expanded = true, dirty = false;
-    explicit Model(studio::Spaces value) : spaces(std::move(value)), originals(spaces) {}
+    explicit Model(studio::Spaces value) : spaces(std::move(value)), originals(spaces.begin(),spaces.end()) {}
+    void mark_applied() { originals.assign(spaces.begin(),spaces.end()); }
+    studio::LoadOptions load_options() const {
+        studio::LoadOptions options;
+        for (const auto& space : spaces)
+            options.remember(space);
+        return options;
+    }
     studio::Space& current() { return spaces.at(selected); }
     bool name_exists(const std::wstring& name, const studio::Space* except = nullptr) const {
         return std::any_of(spaces.begin(), spaces.end(), [&](const auto& space) {
@@ -111,8 +123,6 @@ struct Model {
         dirty = true;
     }
     bool duplicate() {
-        if (spaces.size() >= studio::max_spaces)
-            return false;
         auto copy = current();
         const auto stem = copy.name;
         size_t number = 1;
@@ -132,8 +142,6 @@ struct Model {
         return true;
     }
     bool add() {
-        if (spaces.size() >= studio::max_spaces)
-            return false;
         studio::Space s;
         size_t suffix = spaces.size() + 1;
         do {
@@ -168,29 +176,42 @@ struct Model {
         return true;
     }
     bool preserve_positions(const studio::Spaces& latest) {
+        std::unordered_map<std::wstring, const studio::Space*> saved;
+        saved.reserve(latest.size());
+        for (const auto& s : latest)
+            saved.emplace(s.id, &s);
         // Restoring a folder from the runtime removes the applied record. A stale
         // editor must not recreate it when saving another widget's draft.
-        for (size_t i = spaces.size(); i-- > 0;) {
-            if (originals[i].id.empty() || std::any_of(latest.begin(), latest.end(),
-                                                       [&](const auto& s) { return s.id == spaces[i].id; }))
+        size_t kept = 0, removed_before = 0;
+        for (size_t i = 0; i < spaces.size(); ++i) {
+            if (!originals[i].id.empty() && !saved.contains(spaces[i].id)) {
+                if (i < selected)
+                    ++removed_before;
                 continue;
-            spaces.erase(spaces.begin() + static_cast<std::ptrdiff_t>(i));
-            originals.erase(originals.begin() + static_cast<std::ptrdiff_t>(i));
-            if (selected > i || (selected && selected == spaces.size()))
-                --selected;
+            }
+            if (kept != i) {
+                spaces[kept] = std::move(spaces[i]);
+                originals[kept] = std::move(originals[i]);
+            }
+            ++kept;
         }
+        spaces.resize(kept);
+        originals.resize(kept);
+        selected = kept ? std::min(selected - removed_before, kept - 1) : 0;
         // A separate Explorer command can create an applied space while drafts are open.
         if (!dirty && !latest.empty() && latest.front().converted() &&
             std::all_of(originals.begin(), originals.end(), [](const auto& s) { return s.id.empty(); })) {
-            originals = spaces = latest;
+            spaces = latest;
+            mark_applied();
             selected = 0;
         }
+        std::unordered_set<std::wstring> known(removed.begin(), removed.end());
+        known.reserve(known.size() + spaces.size() + latest.size());
+        for (const auto& s : spaces)
+            known.insert(s.id);
         for (const auto& added : latest) {
-            if (!added.converted() || std::find(removed.begin(), removed.end(), added.id) != removed.end() ||
-                std::any_of(spaces.begin(), spaces.end(), [&](const auto& s) { return s.id == added.id; }))
+            if (!added.converted() || !known.insert(added.id).second)
                 continue;
-            if (spaces.size() >= studio::max_spaces)
-                return false;
             spaces.push_back(added);
             originals.push_back(added);
         }
@@ -198,10 +219,10 @@ struct Model {
         for (size_t i = 0; i < spaces.size(); ++i) {
             if (originals[i].id.empty())
                 continue;
-            const auto found = std::find_if(latest.begin(), latest.end(),
-                                            [&](const auto& saved) { return saved.id == spaces[i].id; });
-            if (found == latest.end())
+            const auto entry = saved.find(spaces[i].id);
+            if (entry == saved.end())
                 continue;
+            const auto* found = entry->second;
             spaces[i].sort_by = originals[i].sort_by = found->sort_by;
             spaces[i].descending = originals[i].descending = found->descending;
             spaces[i].restore_path = originals[i].restore_path = found->restore_path;
@@ -215,7 +236,7 @@ struct Model {
             }
             spaces[i].x = originals[i].x = found->x;
             spaces[i].y = originals[i].y = found->y;
-            spaces[i].items = originals[i].items = found->items;
+            spaces[i].items = found->items;
         }
         return true;
     }
@@ -255,7 +276,14 @@ struct Editor {
         else
             pacer.schedule();
     }
+    bool demo = false;
+    void update_demo() {
+        demo = !model.spaces.empty() &&
+               std::any_of(model.current().items.begin(), model.current().items.end(),
+                           [](const auto& item) { return item.sample >= 0; });
+    }
     explicit Editor(studio::Spaces spaces) : model(std::move(spaces)) {
+        update_demo();
         preview.set_expanded(true);
         (void)preview.advance(studio::drop::Motion::Seconds(2));
         wchar_t path[MAX_PATH]{};
@@ -637,8 +665,6 @@ struct Editor {
             }
             DeleteObject(image);
         }
-        const bool demo = std::any_of(model.current().items.begin(), model.current().items.end(),
-                                      [](const auto& item) { return item.path.empty(); });
         if (demo) {
             shape(g, {355, 65, 283, 31}, color(0x182233, 170), 8);
             text(g, studio::ui::demo(), {369, 65, 260, 31}, 15, ink);
@@ -695,7 +721,7 @@ struct Editor {
         text(g, studio::ui::my_widgets(), {29, 68, 295, 49}, 32, ink, true);
         text(g, studio::ui::spaces(), {30, 120, 285, 30}, 13, muted, true);
         for (size_t i = static_cast<size_t>(space_offset);
-             i < model.spaces.size() && i < static_cast<size_t>(space_offset + 8); ++i) {
+             i < model.spaces.size() && i < static_cast<size_t>(space_offset + visible_spaces); ++i) {
             const float y = 155 + static_cast<float>(static_cast<int>(i) - space_offset) * 76;
             if (i == model.selected) {
                 shape(g, {12, y, 306, 70}, color(0x363c48), 11);
@@ -714,11 +740,12 @@ struct Editor {
                  : phase == Phase::Modified ? studio::ui::changed()
                                             : studio::ui::applied(),
                  {115, y + 38, 152, 25}, 15, dot);
-            hit({22, y, 245, 70}, Row + static_cast<int>(i));
+            hit({22, y, 245, 70}, Row + static_cast<int>(i) - space_offset);
             eye(g, 276, y + 28, model.spaces[i].visible);
-            hit({269, y + 12, 42, 46}, Eye + static_cast<int>(i));
+            hit({269, y + 12, 42, 46}, Eye + static_cast<int>(i) - space_offset);
         }
-        const float add_y = 166 + static_cast<float>(std::min<size_t>(model.spaces.size(), 8)) * 76;
+        const float add_y =
+            166 + static_cast<float>(std::min<size_t>(model.spaces.size(), visible_spaces)) * 76;
         button(g, {28, add_y, 274, 56}, studio::ui::add(), Add);
         Pen help_ring(muted, 1.8f);
         g.DrawEllipse(&help_ring, 36.f, 876.f, 23.f, 23.f);
@@ -736,6 +763,7 @@ struct Editor {
             hit(box, i ? English : Russian);
         }
         if (model.spaces.empty()) {
+            renderer.detach(window);
             text(g, studio::ui::no_spaces(), {355, 370, 850, 64}, 32, ink, true, StringAlignmentCenter);
             button(g, {640, 465, 280, 56}, studio::ui::create_drop(), Add, true);
             text(g, status, {1250, 785, 408, 45}, 16, muted);
@@ -849,11 +877,13 @@ struct Editor {
         const int selected = static_cast<int>(model.selected);
         if (selected < space_offset)
             space_offset = selected;
-        else if (selected >= space_offset + 8)
-            space_offset = selected - 7;
-        space_offset = std::clamp(space_offset, 0, std::max(0, static_cast<int>(model.spaces.size()) - 8));
+        else if (selected >= space_offset + visible_spaces)
+            space_offset = selected - visible_spaces + 1;
+        space_offset = std::clamp(space_offset, 0,
+                                   std::max(0, static_cast<int>(model.spaces.size()) - visible_spaces));
     }
     void watch_current() {
+        update_demo();
         if (model.spaces.empty()) {
             folder_watch.reset();
             return;
@@ -877,7 +907,7 @@ struct Editor {
         if (x < 12 || x > 318 || y < 155)
             return -1;
         const int visible = static_cast<int>((y - 155) / 76);
-        if (visible >= 8 || y >= 155 + static_cast<float>(visible) * 76 + 70)
+        if (visible >= visible_spaces || y >= 155 + static_cast<float>(visible) * 76 + 70)
             return -1;
         const int index = space_offset + visible;
         return index < static_cast<int>(model.spaces.size()) ? index : -1;
@@ -910,8 +940,7 @@ struct Editor {
         if (!menu)
             return;
         AppendMenuW(menu, MF_STRING, Rename, studio::ui::rename());
-        AppendMenuW(menu, MF_STRING | (model.spaces.size() >= studio::max_spaces ? MF_GRAYED : 0), Duplicate,
-                    studio::ui::duplicate());
+        AppendMenuW(menu, MF_STRING, Duplicate, studio::ui::duplicate());
         if (model.phase(model.selected) != Phase::Draft)
             AppendMenuW(menu, MF_STRING, Restore, studio::ui::restore_folder());
         AppendMenuW(menu, MF_STRING, Remove, studio::ui::remove());
@@ -923,6 +952,23 @@ struct Editor {
             action(static_cast<int>(command));
     }
     bool key_action(WPARAM key, bool control, bool shift) {
+        if (!control && !shift && !model.spaces.empty() &&
+            (key == VK_UP || key == VK_DOWN || key == VK_HOME || key == VK_END ||
+             key == VK_PRIOR || key == VK_NEXT)) {
+            const auto last = static_cast<std::ptrdiff_t>(model.spaces.size() - 1);
+            auto next = static_cast<std::ptrdiff_t>(model.selected);
+            if (key == VK_HOME)
+                next = 0;
+            else if (key == VK_END)
+                next = last;
+            else
+                next += key == VK_UP      ? -1
+                        : key == VK_DOWN  ? 1
+                        : key == VK_PRIOR ? -visible_spaces
+                                          : visible_spaces;
+            select_space(static_cast<size_t>(std::clamp(next, std::ptrdiff_t{0}, last)));
+            return true;
+        }
         if (key == VK_F1)
             action(Help);
         else if (key == VK_F2)
@@ -982,7 +1028,7 @@ struct Editor {
         finish_numeric();
         if (isolated) {
             status = studio::ui::test_status();
-            model.originals = model.spaces;
+            model.mark_applied();
             model.dirty = false;
             return;
         }
@@ -995,15 +1041,12 @@ struct Editor {
         const auto config = studio::config_path();
         const bool exists = std::filesystem::exists(config, error);
         bool loaded = false;
-        const auto latest = studio::load_spaces(config, &loaded);
+        const auto latest = studio::load_spaces(config, &loaded, model.load_options());
         if (error || (exists && !loaded)) {
             status = studio::ui::save_error();
             return;
         }
-        if (!model.preserve_positions(latest)) {
-            status = studio::ui::space_limit();
-            return;
-        }
+        model.preserve_positions(latest);
         const auto volume = studio::storage_volume(studio::desktop_paths().personal, config);
         for (size_t i = 0; i < model.spaces.size(); ++i) {
             if (!model.originals[i].id.empty() || volume.empty())
@@ -1019,7 +1062,7 @@ struct Editor {
             status = studio::ui::save_error();
             return;
         }
-        model.originals = model.spaces;
+        model.mark_applied();
         model.removed.clear();
         watch_current();
         status = studio::launch_peer(true) ? studio::ui::saved() : studio::ui::startup_error();
@@ -1034,14 +1077,14 @@ struct Editor {
             finish_rename();
         if (id != 0)
             status.clear();
-        if (id >= Eye && id < Eye + studio::max_spaces) {
-            const size_t n = static_cast<size_t>(id - Eye);
+        if (id >= Eye && id < Eye + visible_spaces) {
+            const size_t n = static_cast<size_t>(space_offset + id - Eye);
             if (n < model.spaces.size()) {
                 model.spaces[n].visible = !model.spaces[n].visible;
                 model.dirty = true;
             }
-        } else if (id >= Row && id < Row + studio::max_spaces) {
-            const size_t n = static_cast<size_t>(id - Row);
+        } else if (id >= Row && id < Row + visible_spaces) {
+            const size_t n = static_cast<size_t>(space_offset + id - Row);
             if (n < model.spaces.size()) {
                 select_space(n);
             }
@@ -1107,8 +1150,7 @@ struct Editor {
                     ensure_selected_visible();
 
                     watch_current();
-                } else
-                    status = studio::ui::space_limit();
+                }
                 break;
             case Restore:
                 if (!isolated && model.phase(model.selected) != Phase::Draft &&
@@ -1254,6 +1296,15 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     case studio::animation_frame:
     case WM_TIMER:
+        if (message == WM_TIMER && wp == studio::folder_change) {
+            KillTimer(window,studio::folder_change);
+            if (!e->model.spaces.empty() && studio::refresh_folder(e->model.current())) {
+                e->update_demo();
+                e->status = studio::ui::folder_update();
+                e->invalidate();
+            }
+            return 0;
+        }
         if ((message == studio::animation_frame || wp == studio::animation_frame || wp == 1) &&
             e->pacer.active())
             e->tick();
@@ -1261,7 +1312,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     case studio::reload_message:
         if (!e->isolated) {
             bool loaded = false;
-            const auto latest = studio::load_spaces(studio::config_path(), &loaded);
+            const auto latest = studio::load_spaces(studio::config_path(), &loaded, e->model.load_options());
             if (!loaded)
                 return 0;
             if (!e->model.spaces.empty() &&
@@ -1271,8 +1322,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 e->cancel_rename();
                 e->finish_numeric();
             }
-            if (!e->model.preserve_positions(latest))
-                e->status = studio::ui::space_limit();
+            e->model.preserve_positions(latest);
             e->folder_watch.reset();
             e->ensure_selected_visible();
             e->watch_current();
@@ -1281,14 +1331,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     case studio::folder_change:
         studio::FolderWatch::receive(wp, lp);
-        if (!e->isolated && !e->model.spaces.empty() && studio::refresh_folder(e->model.current())) {
-            for (auto& original : e->model.originals)
-                if (original.id == e->model.current().id)
-                    studio::refresh_folder(original);
-
-            e->status = studio::ui::folder_update();
-            e->invalidate();
-        }
+        if (!e->isolated && !e->model.spaces.empty())
+            SetTimer(window,studio::folder_change,100,nullptr);
         return 0;
     case WM_ENTERSIZEMOVE:
         e->sizing = true;
@@ -1439,7 +1483,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         const int delta = GET_WHEEL_DELTA_WPARAM(wp) > 0 ? -1 : 1;
         if (static_cast<float>(point.x) < 330 * e->sx)
             e->space_offset = std::clamp(e->space_offset + delta, 0,
-                                         std::max(0, static_cast<int>(e->model.spaces.size()) - 8));
+                                         std::max(0, static_cast<int>(e->model.spaces.size()) - visible_spaces));
         e->invalidate();
         return 0;
     }
@@ -1846,17 +1890,71 @@ bool tests(Editor& e) {
         return false;
     if (e.model.spaces.size() != before_remove - 1)
         return false;
-    while (e.model.spaces.size() < studio::max_spaces)
-        e.action(Duplicate);
-    const auto last_id = e.model.current().id;
+    while (e.model.spaces.size() < 256)
+        if (!e.model.duplicate())
+            return false;
+    e.ensure_selected_visible();
     e.action(Duplicate);
-    if (e.model.spaces.size() != studio::max_spaces || e.model.current().id != last_id || e.status.empty() ||
+    if (e.model.spaces.size() != 257 || e.model.phase(256) != Phase::Draft ||
         e.model.selected < static_cast<size_t>(e.space_offset) ||
         e.model.selected >= static_cast<size_t>(e.space_offset + 8))
         return false;
     e.action(Add);
-    if (e.model.spaces.size() != studio::max_spaces)
+    if (e.model.spaces.size() != 258)
         return false;
+    e.select_space(240);
+    const auto visible = e.model.spaces[240].visible;
+    e.action(Eye + static_cast<int>(240 - e.space_offset));
+    if (e.model.spaces[240].visible == visible || e.model.selected != 240)
+        return false;
+    e.action(Row + static_cast<int>(241 - e.space_offset));
+    if (e.model.selected != 241)
+        return false;
+    e.key_action(VK_END, false, false);
+    if (e.model.selected != 257 || e.space_offset != 250)
+        return false;
+    e.key_action(VK_PRIOR, false, false);
+    if (e.model.selected != 249 || e.space_offset != 249)
+        return false;
+    e.key_action(VK_HOME, false, false);
+    if (e.model.selected != 0 || e.space_offset != 0)
+        return false;
+    e.key_action(VK_UP, false, false);
+    if (e.model.selected != 0)
+        return false;
+    e.action(Apply);
+    e.model.current().items.push_back({L"Folder update", L"C:\\folder-update.txt", -1});
+    if (e.model.phase(0) != Phase::Applied)
+        return false;
+    e.model.current().blur += 1;
+    if (e.model.phase(0) != Phase::Modified)
+        return false;
+    e.model.current().blur -= 1;
+    {
+        studio::Spaces saved(256);
+        Model merged(saved);
+        merged.selected = 201;
+        merged.dirty = true;
+        studio::Spaces bulk_latest;
+        for (size_t i = 0; i < saved.size(); i += 2)
+            bulk_latest.push_back(saved[i]);
+        for (int i = 0; i < 128; ++i) {
+            studio::Space s;
+            s.restore_path = L"C:\\restored";
+            bulk_latest.push_back(std::move(s));
+        }
+        merged.preserve_positions(bulk_latest);
+        if (merged.spaces.size() != 256 || merged.selected != 101 ||
+            merged.current().id != saved[202].id || merged.spaces.back().id != bulk_latest.back().id ||
+            merged.phase(255) != Phase::Applied)
+            return false;
+        merged.add();
+        const auto surviving_draft = merged.current().id;
+        merged.preserve_positions({});
+        if (merged.spaces.size() != 1 || merged.current().id != surviving_draft ||
+            merged.phase(0) != Phase::Draft)
+            return false;
+    }
     while (e.model.spaces.size() > 1)
         e.action(Remove);
     const auto final_id = e.model.current().id;

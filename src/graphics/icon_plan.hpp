@@ -12,7 +12,7 @@ struct IconPlan {
     Shape shape;
     TitleStyle style;
     std::wstring name;
-    int count = 0, dip = 0;
+    int count = 0, dip = 0, last_row = 0;
     float unit = 0;
     Box title;
     std::vector<ShapePoint> track;

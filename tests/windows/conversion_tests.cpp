@@ -278,9 +278,13 @@ int main(int argc, char** argv) {
     check(convert_folder(root / L"Work", desktop, blocked / L"settings.ini") == Conversion::StorageFailed &&
               fs::exists(outside / L"draft.txt"),
           "failed storage creation leaves the source intact");
-    Spaces full(max_spaces);
-    check(save_spaces(full, config) && convert(root / L"Work") == Conversion::Capacity && fs::exists(outside),
-          "space limit before move");
+    Spaces full(16);
+    check(save_spaces(full, config) && convert(root / L"Work") == Conversion::Done && !fs::exists(outside),
+          "conversion adds a seventeenth space");
+    spaces = load_spaces(config);
+    check(spaces.size() == 17 && restore(spaces.back()) == Conversion::Done &&
+              fs::exists(outside / L"draft.txt") && load_spaces(config) == full,
+          "seventeenth folder restores without changing the others");
     std::ofstream(config, std::ios::trunc) << "invalid";
     check(convert(root / L"Work") == Conversion::SaveFailed && fs::exists(outside),
           "reject unreadable configuration");
