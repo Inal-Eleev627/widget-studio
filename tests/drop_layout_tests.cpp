@@ -1,4 +1,7 @@
 #include "graphics/layout.hpp"
+#include "graphics/icon_plan.hpp"
+#include "core/shape_presets.hpp"
+#include "runtime/selection.hpp"
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
@@ -9,8 +12,140 @@ static void expect(bool ok, const char* message) {
         std::exit(1);
     }
 }
+static void check_contour(studio::Space& space) {
+    using namespace studio;
+    constexpr int n = 85;
+    Frame frame{956, 1};
+    set_diameters(frame, 144, 953, &space);
+    configure_icons(frame, space, 953, 1.5f, 48);
+    const auto& g = frame.grid;
+    const auto plan = g.plan;
+    expect(plan && g.rows > 0 && g.columns > 0, "at least one row and column");
+    const int visible = frame.last(n);
+    expect(visible > 0 && !plan->track.empty(), "overflow has a track");
+    Frame preview{478, 1};
+    set_diameters(preview, 72, 476.5f, &space);
+    configure_icons(preview, space, 476.5f, .75f, 48);
+    expect(preview.last(n) == visible, "same capacity in scaled preview");
+    for (int i = 0; i < visible; ++i) {
+        const auto v = water::slot(frame, n, i);
+        const auto small = water::slot(preview, n, i);
+        expect(std::abs(small.x - v.x) < .01f && std::abs(small.y - v.y) < .01f,
+               "preview centers match desktop");
+        const float y = v.y + g.lift();
+        const auto& t = plan->title;
+        expect(t.empty() || v.x + g.width * .48f < t.left || v.x - g.width * .48f > t.right ||
+                   y + g.height * .48f < t.top || y - g.height * .48f > t.bottom,
+               "clear the visible title");
+        for (int a = -4; a <= 4; ++a)
+            for (int b = -4; b <= 4; ++b) {
+                const POINT p{std::lround(frame.position(v.x + g.width * .12f * a)),
+                              std::lround(frame.position(y + g.height * .12f * b))};
+                expect(inside(frame, p), "entire selection and caption within contour");
+            }
+        for (int j = 0; j < i; ++j) {
+            const auto prior = water::slot(frame, n, j);
+            expect(std::abs(v.x - prior.x) >= g.width * .96f || std::abs(v.y - prior.y) >= g.height * .96f,
+                   "cells do not overlap");
+        }
+    }
+    configure_icons(frame, space, 953, 1.5f, 48);
+    expect(g.plan == plan, "unchanged animation frame reuses plan");
+    int previous = -1;
+    do {
+        expect(frame.first(n) > previous && frame.first(n) <= previous + visible &&
+                   frame.last(n) - frame.first(n) == visible,
+               "scroll visits consecutive ranges");
+        previous = frame.first(n);
+        for (int i = frame.first(n); i < frame.last(n); ++i) {
+            const auto v = water::slot(frame, n, i);
+            expect(item_at(space, frame,
+                           {std::lround(frame.position(v.x)), std::lround(frame.position(v.y))}) == i,
+                   "scrolled target agrees with drawing");
+        }
+    } while (frame.wheel(-120, n));
+    expect(frame.last(n) == n, "scroll to final item");
+    for (int direction : {-1, 1})
+        for (int k = 0; k < n; ++k) {
+            const int index = direction < 0 ? n - 1 - k : k;
+            frame.reveal(index, n);
+            expect(frame.first(n) <= index && index < frame.last(n), "keyboard reveal reaches each item");
+        }
+    const int cap = visible;
+    space.items.resize(cap);
+    configure_icons(frame, space, 953, 1.5f, 48);
+    expect(!frame.overflow(cap) && frame.grid.plan->track.empty(), "exact fit needs no scrollbar");
+    space.items.resize(cap + 1);
+    configure_icons(frame, space, 953, 1.5f, 48);
+    expect(frame.overflow(cap + 1) == 1 && frame.wheel(-120, cap + 1) && frame.first(cap + 1) == 1,
+           "one extra file needs only one step");
+    space.items.resize(n);
+}
 int main() {
     using namespace studio;
+    Space stash;
+    stash.name = L"stash";
+    stash.items.resize(85);
+    auto capacity = [&](ShapePreset preset, int title_y) {
+        stash.open_shape = make_shape_preset(preset);
+        stash.open_title.y = title_y;
+        Frame frame{956, 1};
+        set_diameters(frame, 144, 953, &stash);
+        configure_icons(frame, stash, 953, 1.5f, 48);
+        std::printf("Rows:");
+        for (int i = 0; i < frame.grid.rows; ++i)
+            std::printf(" %d", frame.grid.plan->offset(i + 1) - frame.grid.plan->offset(i));
+        std::puts("");
+        return frame.last(85);
+    };
+    const int square = capacity(ShapePreset::Square, 19);
+    const int triangle = capacity(ShapePreset::Triangle, 15);
+    std::printf("Visible cells at 953 px and 150%% DPI, 48 DIP icons: square %d, triangle %d\n", square,
+                triangle);
+    expect(square >= 20 && triangle >= 14, "use the available rows in the square and triangle examples");
+    Frame arrows{956, 1};
+    set_diameters(arrows, 144, 953, &stash);
+    configure_icons(arrows, stash, 953, 1.5f, 48);
+    const auto& offsets = arrows.grid.plan->starts;
+    expect(offsets.size() >= 4 && offsets[1] < triangle - offsets.back(), "tapered shape widens toward base");
+    Selection selection;
+    selection.select(arrows, 0);
+    selection.navigate(arrows, VK_DOWN, 85, false, false);
+    expect(selection.focus >= offsets[1] && selection.focus < offsets[2],
+           "down enters the next physical row");
+    selection.navigate(arrows, VK_UP, 85, false, false);
+    expect(selection.focus == 0, "up returns to triangle tip");
+    stash.icon_mode = IconMode::Small;
+    const int small_capacity = capacity(ShapePreset::Square, 19);
+    stash.icon_mode = IconMode::Large;
+    const int large_capacity = capacity(ShapePreset::Square, 19);
+    expect(small_capacity > square && square > large_capacity, "larger icons reduce physical capacity");
+    stash.icon_mode = IconMode::Desktop;
+    for (auto preset : shape_presets) {
+        stash.open_shape = make_shape_preset(preset);
+        check_contour(stash);
+    }
+    stash.open_title.y = 53;
+    stash.open_title.x = 39;
+    stash.open_title.size = 70;
+    stash.open_shape.radii.fill(1);
+    for (int i = 0; i < 128; ++i)
+        if (i % 32 < 4)
+            stash.open_shape.radii[i] = .43f;
+    check_contour(stash);
+    stash.open_title.visible = false;
+    check_contour(stash);
+    stash.open_title.visible = true;
+    stash.open_title.size = 160;
+    stash.open_shape.radii.fill(.25f);
+    stash.icon_mode = IconMode::Large;
+    Frame tiny{64, 1};
+    set_diameters(tiny, 16, 30, &stash);
+    configure_icons(tiny, stash, 30, 1, 48);
+    expect(tiny.last(85) >= 1 && tiny.grid.icon > 0, "tiny outlines still provide access");
+    stash.icon_mode = IconMode::Adaptive;
+    configure_icons(tiny, stash, 30, 1, 48);
+    expect(tiny.last(85) >= 36, "adaptive layout uses the contour and preserves its target count");
     const RECT desktop{-1920, -80, 0, 1000};
     Space circle;
     circle.closed_shape.radii.fill(1);
@@ -58,15 +193,18 @@ int main() {
     }
     fixed.icon_mode = IconMode::Adaptive;
     configure_icons(sizes, fixed, 1100, 1.5f, 42);
-    expect(!sizes.grid.columns, "adaptive layout keeps reference spacing");
+    expect(sizes.grid.plan && sizes.last(9) == 9, "adaptive layout fits the collection");
     fixed.icon_mode = IconMode::Medium;
     fixed.items.resize(85);
     set_diameters(sizes, 180, 392, &fixed);
     configure_icons(sizes, fixed, 392, 1, 48);
-    expect(sizes.grid.columns == 3 && sizes.grid.rows == 2, "six visible cells");
-    expect(!sizes.wheel(-60, 85) && sizes.wheel(-60, 85) && sizes.first(85) == 3, "high resolution wheel");
+    const int visible = sizes.last(85);
+    expect(visible > 6 && visible < 85, "use the wider contour before scrolling");
+    expect(!sizes.wheel(-60, 85) && sizes.wheel(-60, 85) && sizes.first(85) == sizes.grid.plan->starts[1],
+           "high resolution wheel");
     sizes.reveal(84, 85);
-    expect(sizes.last(85) == 85 && sizes.first(85) == 81 && !sizes.wheel(-120, 85), "partial last row");
+    expect(sizes.last(85) == 85 && sizes.first(85) == 85 - visible && !sizes.wheel(-120, 85),
+           "partial last row");
     for (int i = sizes.first(85); i < sizes.last(85); ++i) {
         auto slot = water::slot(sizes, 85, i);
         expect(item_at(fixed, sizes,

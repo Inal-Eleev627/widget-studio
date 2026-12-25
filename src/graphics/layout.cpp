@@ -1,5 +1,6 @@
 #include "layout.hpp"
 #include "contour.hpp"
+#include "icon_plan.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -25,14 +26,11 @@ Slot slot(int count, int index) {
 }
 static Slot automatic_slot(const Frame& f, int count, int index) {
     const auto& g = f.grid;
-    if (!g.columns)
-        return slot(std::min(count, 36), index - f.first(count));
-    const int row = index / g.columns, cells = std::min(g.columns, count - row * g.columns);
-    const int rows = std::min(g.rows, (count + g.columns - 1) / g.columns);
-    return {400.f + ((index % g.columns) - (cells - 1) * .5f) * g.width,
-            426.f + (row - f.first(count) / g.columns - (rows - 1) * .5f) * g.height -
-                (g.height - g.icon) * .36f,
-            g.icon / 82.f};
+    const auto visible = index - f.first(count);
+    if (!g.plan)
+        return slot(std::min(count, 36), visible);
+    const auto point = g.plan->slots.at(static_cast<size_t>(visible));
+    return {point.x, point.y, g.icon / 82.f};
 }
 Slot slot(const Frame& f, int count, int index) {
     auto cell = automatic_slot(f, count, index);
@@ -46,13 +44,15 @@ static bool fits(const Frame& f, const Space& space, const std::vector<ShapePoin
     const auto& g = f.grid;
     const auto cell = automatic_slot(f, static_cast<int>(points.size()), i);
     const float w = g.columns ? g.width : 166.f * cell.scale, h = g.columns ? g.height : 152.f * cell.scale;
-    const float lift = g.columns ? (g.height - g.icon) * .36f : 22.f * cell.scale;
+    const float lift = 22.f * cell.scale;
     const auto p = points[i];
     for (size_t j = 0; j < points.size(); ++j)
         if (static_cast<int>(j) != i && std::abs(points[j].x - p.x) < w * .96f &&
             std::abs(points[j].y - p.y) < h * .96f)
             return false;
-    // Test against the final open contour even while the drop animates.
+    if (g.plan)
+        return g.plan->fits(g, p);
+    // Unconfigured frames retain the original artwork's coordinate system.
     const auto& shape = space.open_shape;
     const bool custom = shape.custom();
     const float inset = custom ? *std::min_element(shape.radii.begin(), shape.radii.end()) : 1.f;
@@ -136,12 +136,19 @@ int Frame::columns(int count) const {
                : std::max(1, static_cast<int>(std::ceil(std::sqrt(static_cast<float>(std::min(count, 36))))));
 }
 int Frame::overflow(int count) const {
+    if (grid.plan)
+        return grid.plan->stop(std::max(0, count - grid.plan->capacity()));
     const int cols = columns(count);
-    return std::max(0, (count + cols - 1) / cols - (grid.rows ? grid.rows : 6));
+    return std::max(0, (count + cols - 1) / cols - 6);
 }
-int Frame::first(int count) const { return std::clamp(row, 0, overflow(count)) * columns(count); }
+int Frame::first(int count) const {
+    const int stop = std::clamp(row, 0, overflow(count));
+    if (grid.plan)
+        return std::min(grid.plan->offset(stop), std::max(0, count - grid.plan->capacity()));
+    return stop * columns(count);
+}
 int Frame::last(int count) const {
-    return std::min(count, first(count) + (grid.columns ? grid.columns * grid.rows : 36));
+    return std::min(count, first(count) + (grid.plan ? grid.plan->capacity() : 36));
 }
 bool Frame::wheel(int delta, int count) {
     if (progress < .99f || !overflow(count))
@@ -155,35 +162,56 @@ bool Frame::wheel(int delta, int count) {
 void Frame::reveal(int index, int count) {
     if (index < 0 || index >= count)
         return;
-    const int target = index / columns(count);
-    const int rows = grid.rows ? grid.rows : 6;
-    row = std::clamp(std::clamp(row, target - rows + 1, target), 0, overflow(count));
+    if (grid.plan) {
+        if (index < first(count))
+            row = std::max(0, grid.plan->stop(index + 1) - 1);
+        else if (index >= last(count))
+            row = grid.plan->stop(index - grid.plan->capacity() + 1);
+        row = std::clamp(row, 0, overflow(count));
+    } else {
+        const int target = index / columns(count);
+        row = std::clamp(std::clamp(row, target - 5, target), 0, overflow(count));
+    }
     wheel_delta = 0;
+}
+int Frame::adjacent(int index, int count, int direction) {
+    if (index < 0 || index >= count)
+        return std::max(0, count - 1);
+    if (!grid.plan)
+        return index + direction * columns(count);
+    reveal(index, count);
+    const auto current = water::slot(*this, count, index);
+    const auto nearest = [&](bool scrolled) {
+        float best = 1e9f;
+        int target = index;
+        for (int i = first(count), end = last(count); i < end; ++i) {
+            const auto v = water::slot(*this, count, i);
+            const float distance = (v.y - current.y) * direction;
+            if (scrolled ? (i - index) * direction <= 0 : distance < grid.height * .45f)
+                continue;
+            const float score = (scrolled ? -distance : distance) * 1000.f + std::abs(v.x - current.x);
+            if (score < best) {
+                best = score;
+                target = i;
+            }
+        }
+        return target;
+    };
+    const int next = nearest(false);
+    if (next != index)
+        return next;
+    const int before = row;
+    row = std::clamp(row + direction, 0, overflow(count));
+    return row == before ? index : nearest(true);
 }
 void configure_icons(Frame& f, const Space& space, float open_pixels, float pixels_per_dip,
                      int desktop_size) {
-    f.grid = {};
-    if (space.icon_mode == IconMode::Adaptive || open_pixels <= 0) {
-        water::resolve_positions(f, space);
-        return;
-    }
-    const auto& shape = space.open_shape;
-    const float inset = shape.custom() ? *std::min_element(shape.radii.begin(), shape.radii.end()) : 1.f;
-    const int dip = space.icon_mode == IconMode::Small    ? 32
-                    : space.icon_mode == IconMode::Medium ? 48
-                    : space.icon_mode == IconMode::Large  ? 96
-                                                          : desktop_size;
-    // Keep caption type independent of icon size. Only shrink when even one cell cannot fit.
-    float unit = 768.f * pixels_per_dip / (open_pixels * inset);
-    const float width = std::max(88.f, dip + 24.f), height = dip + 44.f;
-    unit = std::min({unit, 528.f / width, 464.f / height});
-    auto& g = f.grid;
-    g.width = width * unit;
-    g.height = height * unit;
-    g.icon = dip * unit;
-    g.font = 12.f * unit;
-    g.columns = std::max(1, static_cast<int>(528.f / g.width));
-    g.rows = std::max(1, static_cast<int>(464.f / g.height));
+    if (open_pixels > 0 && pixels_per_dip > 0) {
+        prepare_grid(f.grid, space, open_pixels, pixels_per_dip, desktop_size);
+        f.content_zoom = f.zoom;
+        f.row = std::clamp(f.row, 0, f.overflow(static_cast<int>(space.items.size())));
+    } else
+        f.grid = {};
     water::resolve_positions(f, space);
 }
 void set_diameters(Frame& f, float closed, float opened, const Space* space) {
@@ -195,7 +223,7 @@ void set_diameters(Frame& f, float closed, float opened, const Space* space) {
     f.custom = (a && t < 1) || (b && t > 0);
     if (!f.custom)
         return;
-    if (b)
+    if (b && !f.grid.plan)
         f.content_zoom *= *std::min_element(space->open_shape.radii.begin(), space->open_shape.radii.end());
     for (size_t i = 0; i < f.contour.size(); ++i)
         f.contour[i] = std::lerp(a ? 145.17f * space->closed_shape.radii[i] : water::rest[i],
@@ -273,8 +301,7 @@ int item_at(const Space& s, const Frame& f, POINT p) {
         const float dx = (p.x * 800.f / f.side - 400) / f.content_zoom + 400 - x;
         const float dy = (p.y * 800.f / f.side - 400) / f.content_zoom + 400 - y;
         if (f.grid.columns) {
-            if (std::abs(dx) < f.grid.width * .49f &&
-                std::abs(dy - (f.grid.height - f.grid.icon) * .36f) < f.grid.height * .49f)
+            if (std::abs(dx) < f.grid.width * .49f && std::abs(dy - f.grid.lift()) < f.grid.height * .49f)
                 return i;
         } else if (std::abs(dx) < 83 * k && dy >= -54 * k && dy <= 98 * k)
             return i;

@@ -8,9 +8,12 @@ namespace studio {
 inline constexpr UINT icon_ready = WM_APP + 76;
 // Square canvas. Surface pixels are premultiplied BGRA, transparent outside water.
 // At scale 1, closed diameter = 0.35*side, expanded width = 0.95*side.
+struct IconPlan;
 struct IconGrid {
     int columns = 0, rows = 0;
     float icon = 82, width = 166, height = 152, font = 19;
+    float lift() const { return (height - icon) * .40f; }
+    std::shared_ptr<const IconPlan> plan;
 };
 struct Frame {
     int side = 0;
@@ -32,6 +35,7 @@ struct Frame {
     int last(int count) const;
     bool wheel(int delta, int count);
     void reveal(int index, int count);
+    int adjacent(int index, int count, int direction);
     std::array<float, 128> contour{};
     bool custom = false;
     float zoom = 1.f;

@@ -127,6 +127,18 @@ int main() {
     const auto modified = std::filesystem::last_write_time(url);
     check(studio::save_spaces(legacy, config) && studio::load_spaces(config)[0].items == migrated.items,
           "manual shortcut location survives folder discovery");
+    auto positioned = migrated;
+    positioned.open_shape.radii.fill(.5f);
+    positioned.items.back().placement = {200, 300, false};
+    const auto position_config = directory / L"placement.ini";
+    check(studio::save_spaces({positioned}, position_config) &&
+              studio::load_spaces(position_config).front().items.back().placement ==
+                  positioned.items.back().placement,
+          "contour positions survive a save and reload");
+    check(WritePrivateProfileStringW(L"space.0", L"contourLayout", nullptr, position_config.c_str()) &&
+              studio::load_spaces(position_config).front().items.back().placement ==
+                  studio::Placement{300, 350, false},
+          "migrate positions from the smaller legacy drawing without moving icons");
     check(std::filesystem::file_size(url) == bytes && std::filesystem::last_write_time(url) == modified &&
               std::distance(std::filesystem::directory_iterator(folder),
                             std::filesystem::directory_iterator{}) == 1,

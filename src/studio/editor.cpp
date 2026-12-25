@@ -516,6 +516,7 @@ struct Editor {
     }
     bool simulating = false;
     POINT preview_hover{-1, -1};
+    mutable studio::IconGrid preview_grid;
     studio::Frame preview_frame() const {
         studio::Frame f;
         f.notify = window;
@@ -528,7 +529,9 @@ struct Editor {
         f.side = std::max(1, static_cast<int>(fit));
         f.progress = static_cast<float>(preview.progress());
         studio::set_diameters(f, c * factor, o * factor, &s);
+        f.grid = preview_grid;
         studio::configure_icons(f, s, o * factor, monitor.dpi * factor / 96.f, desktop_size);
+        preview_grid = f.grid;
         f.row = std::clamp(preview_row, 0, f.overflow(static_cast<int>(s.items.size())));
         f.wheel_delta = preview_delta;
         if (model.expanded && preview.needs_frame()) {
@@ -1681,7 +1684,7 @@ bool tests(Editor& e) {
     if (e.model.current().icon_mode != studio::IconMode::Large || !e.preview_frame().grid.columns)
         return false;
     e.action(IconFirst + 4);
-    if (e.preview_frame().grid.columns)
+    if (e.model.current().icon_mode != studio::IconMode::Adaptive || !e.preview_frame().grid.columns)
         return false;
     e.action(ResetTint);
     e.set_slider(Size, 1644);

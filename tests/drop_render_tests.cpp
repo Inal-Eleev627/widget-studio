@@ -1,4 +1,5 @@
 #include "graphics/drop_renderer.hpp"
+#include "core/shape_presets.hpp"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -116,13 +117,16 @@ int wmain(int argc, wchar_t** argv) {
     if (sample() == english)
         return 19;
     real = studio::defaults().front();
+    const auto demo = real.items;
+    for (int i = 0; i < 30; ++i)
+        real.items.push_back(demo[(i + 2) % 8]);
     open = {420, 1.f};
     studio::set_diameters(open, 144, 392, &real);
     studio::configure_icons(open, real, 392, 1, 48);
     const auto first_page = sample();
-    if (!open.wheel(-120, 9) || sample() == first_page)
+    if (!open.wheel(-120, 39) || sample() == first_page)
         return 20;
-    if (!open.wheel(120, 9) || sample() != first_page)
+    if (!open.wheel(120, 39) || sample() != first_page)
         return 21;
     real.items.resize(7);
     studio::set_diameters(open, 62, 400, &real);
@@ -133,6 +137,27 @@ int wmain(int argc, wchar_t** argv) {
     const auto moved = sample();
     if (automatic.empty() || moved.empty() || moved == automatic)
         return 22;
+    real.name = L"stash";
+    real.items.clear();
+    for (int i = 0; i < 40; ++i)
+        real.items.push_back(demo[i % 9]);
+    for (auto shape : {studio::ShapePreset::Square, studio::ShapePreset::Triangle}) {
+        const bool square = shape == studio::ShapePreset::Square;
+        real.open_shape = studio::make_shape_preset(shape);
+        real.open_title.y = square ? 19 : 15;
+        open = {956, 1};
+        studio::set_diameters(open, 144, 953, &real);
+        studio::configure_icons(open, real, 953, 1.5f, 48);
+        const auto page = sample();
+        if (page.empty() || !open.wheel(-120, 40) || page == sample())
+            return 23;
+        if (argc > 1) {
+            std::ofstream out(std::filesystem::path(argv[1]) / (square ? L"square.bgra" : L"triangle.bgra"),
+                              std::ios::binary);
+            if (!out.write(reinterpret_cast<const char*>(page.data()), page.size()))
+                return 24;
+        }
+    }
     DestroyWindow(recipient);
     if (pending.empty() || resolved.empty() || pending == resolved)
         return 6;

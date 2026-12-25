@@ -1,5 +1,6 @@
 #include "drop_renderer.hpp"
 #include "layout.hpp"
+#include "icon_plan.hpp"
 #include "lights.hpp"
 #include "contour.hpp"
 #include <d3d11.h>
@@ -327,6 +328,7 @@ struct Renderer::Impl {
         file_label = format(19.f, DWRITE_FONT_WEIGHT_NORMAL);
         file_label->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
         file_label->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        require(file_label->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 22.f, 17.f));
         empty = format(24.f, DWRITE_FONT_WEIGHT_NORMAL);
         require(canvas->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush));
         canvas->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -363,7 +365,7 @@ struct Renderer::Impl {
         auto block = D2D1::RectF(x - width / 2, y - 31, x + width / 2, y + 31);
         if (style == file_label.Get()) {
             block.top = y - 12;
-            block.bottom = block.top + 52;
+            block.bottom = block.top + 44;
         }
         auto output = [&] {
             canvas->DrawTextW(name.c_str(), static_cast<UINT>(name.size()), style, block, brush.Get(),
@@ -415,36 +417,44 @@ struct Renderer::Impl {
         }
         const float r = reference_radius(f);
         const float w = std::max(1.f, entry.metrics.width), h = entry.metrics.height;
-        float scale = std::min(r / (expanded ? 384.f : 145.f), r * 1.65f / w);
-        const float dx = (style.x - 50) * r / 50, dy = (style.y - 50) * r / 50;
-        // Move the entire label inward near a rim, including hand-drawn indentations.
-        const float center = side * .5f;
-        auto fits = [&](float t) {
-            for (int j : {-1, 1})
-                for (int i = -4; i <= 4; ++i) {
-                    const POINT p{static_cast<LONG>(std::lround(center + dx * t + i * w * scale * .133f)),
-                                  static_cast<LONG>(std::lround(center + dy * t + j * h * scale * .55f))};
-                    if (!inside(f, p))
-                        return false;
+        float scale, x, y;
+        if (expanded && f.grid.plan && !f.grid.plan->title.empty()) {
+            const auto& bounds = f.grid.plan->title;
+            scale = (bounds.bottom - bounds.top) * f.content_zoom * side / (800.f * h);
+            x = f.position(bounds.left);
+            y = f.position(bounds.top);
+        } else {
+            scale = std::min(r / (expanded ? 384.f : 145.f), r * 1.65f / w);
+            const float dx = (style.x - 50) * r / 50, dy = (style.y - 50) * r / 50;
+            // Move the entire label inward near a rim, including hand-drawn indentations.
+            const float center = side * .5f;
+            auto fits = [&](float t) {
+                for (int j : {-1, 1})
+                    for (int i = -4; i <= 4; ++i) {
+                        const POINT p{static_cast<LONG>(std::lround(center + dx * t + i * w * scale * .133f)),
+                                      static_cast<LONG>(std::lround(center + dy * t + j * h * scale * .55f))};
+                        if (!inside(f, p))
+                            return false;
+                    }
+                return true;
+            };
+            for (int i = 0; i < 12 && !fits(0); ++i)
+                scale *= .85f;
+            float position = 1;
+            if (!fits(1)) {
+                float low = 0, high = 1;
+                for (int i = 0; i < 10; ++i) {
+                    const float mid = (low + high) * .5f;
+                    if (fits(mid))
+                        low = mid;
+                    else
+                        high = mid;
                 }
-            return true;
-        };
-        for (int i = 0; i < 12 && !fits(0); ++i)
-            scale *= .85f;
-        float position = 1;
-        if (!fits(1)) {
-            float low = 0, high = 1;
-            for (int i = 0; i < 10; ++i) {
-                const float mid = (low + high) * .5f;
-                if (fits(mid))
-                    low = mid;
-                else
-                    high = mid;
+                position = low;
             }
-            position = low;
+            x = center + dx * position - w * scale * .5f;
+            y = center + dy * position - h * scale * .5f;
         }
-        const float x = center + dx * position - w * scale * .5f,
-                    y = center + dy * position - h * scale * .5f;
         canvas->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale) * D2D1::Matrix3x2F::Translation(x, y));
         if (style.shadow) {
             brush->SetColor(D2D1::ColorF(0x07121f, .85f * opacity));
@@ -511,7 +521,7 @@ struct Renderer::Impl {
                 auto rect = D2D1::RectF(-83, -52, 83, 98);
                 if (grid.columns) {
                     const float k = 82 / grid.icon, x = grid.width * .48f * k, y = grid.height * .48f * k,
-                                dy = (grid.height - grid.icon) * .36f * k;
+                                dy = grid.lift() * k;
                     rect = D2D1::RectF(-x, dy - y, x, dy + y);
                 }
                 const auto box = D2D1::RoundedRect(rect, 8, 8);
@@ -523,7 +533,8 @@ struct Renderer::Impl {
             if (item.sample >= 0 && item.sample < 9) {
                 const float left = item.sample * 128.f;
                 const auto from = D2D1::RectF(left, 0, left + 128, 96);
-                const auto to = D2D1::RectF(-64 * size, -48 * size, 64 * size, 48 * size);
+                const float art = grid.plan ? size * std::min(.85f, grid.width / grid.icon * .58f) : size;
+                const auto to = D2D1::RectF(-64 * art, -48 * art, 64 * art, 48 * art);
                 canvas->DrawBitmap(samples.Get(), to, v.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, from);
             } else if (auto* img = icon(item.path, f.notify)) {
                 const auto bounds = D2D1::RectF(-41 * size, -41 * size, 41 * size, 41 * size);
@@ -533,7 +544,7 @@ struct Renderer::Impl {
                 text(L"?", title.Get(), 0, 0, 100, v.opacity);
             if (grid.columns) {
                 const float label_scale = grid.font / 19.f;
-                const float y = v.y + grid.icon * .5f + grid.font * .36f;
+                const float y = v.y + grid.icon * .5f + grid.font * .2f;
                 canvas->SetTransform(D2D1::Matrix3x2F::Scale(label_scale, label_scale) *
                                      D2D1::Matrix3x2F::Translation(v.x, y) * scale);
                 text(name, file_label.Get(), 0, 12, grid.width * .93f / label_scale, captions);
@@ -549,24 +560,26 @@ struct Renderer::Impl {
                 text(name, label.Get(), shift, (baseline - v.y) / v.scale, 163, captions);
         }
         canvas->SetTransform(scale);
-        if (f.overflow(n) && captions > 0) {
-            // A beaded glass track follows the inner right edge. Each bead is a scroll stop.
+        if (f.overflow(n) && captions > 0 && grid.plan && grid.plan->track.size() > 1) {
+            const auto& track = grid.plan->track;
             const int stops = f.overflow(n) + 1, ticks = std::min(7, stops);
-            const float length = std::min(214.f, 34.f * (ticks - 1));
-            const float top = 409.f - length * .5f;
-            const float y = top + length * (f.first(n) / f.columns(n)) / (stops - 1);
-            constexpr float x = 301.f + 400.f;
-            brush->SetColor(D2D1::ColorF(0xd1ebff, .35f * captions));
-            canvas->DrawLine({x, top}, {x, top + length}, brush.Get(), 2.3f);
-            for (int j = 0; j < ticks; ++j) {
-                const float cy = top + j * length / (ticks - 1);
-                brush->SetColor(D2D1::ColorF(0xe4f6ff, .58f * captions));
-                canvas->FillEllipse(D2D1::Ellipse({x, cy}, 4.6f, 4.6f), brush.Get());
-            }
-            brush->SetColor(D2D1::ColorF(0x55beff, .47f * captions));
-            canvas->FillEllipse(D2D1::Ellipse({x, y}, 12, 12), brush.Get());
+            auto at = [&](float t) {
+                const auto& v = track[static_cast<size_t>(std::lround((track.size() - 1) * t))];
+                return D2D1::Point2F(v.x, v.y);
+            };
+            brush->SetColor(D2D1::ColorF(0x1b436b, .65f * captions));
+            for (size_t j = 1; j < track.size(); ++j)
+                canvas->DrawLine({track[j - 1].x, track[j - 1].y}, {track[j].x, track[j].y}, brush.Get(),
+                                 2.f);
+            brush->SetColor(D2D1::ColorF(0xe4f6ff, .87f * captions));
+            for (int j = 0; j < ticks; ++j)
+                canvas->FillEllipse(D2D1::Ellipse(at(static_cast<float>(j) / (ticks - 1)), 2.6f, 2.6f),
+                                    brush.Get());
+            const auto point = at(static_cast<float>(std::clamp(f.row, 0, stops - 1)) / (stops - 1));
+            brush->SetColor(D2D1::ColorF(0x1689dd, .95f * captions));
+            canvas->FillEllipse(D2D1::Ellipse(point, 5, 5), brush.Get());
             brush->SetColor(D2D1::ColorF(0xf1fbff, .98f * captions));
-            canvas->FillEllipse(D2D1::Ellipse({x, y}, 8, 8), brush.Get());
+            canvas->FillEllipse(D2D1::Ellipse(point, 3.5f, 3.5f), brush.Get());
         }
         draw_title(s, f, true, captions);
         canvas->SetTransform(D2D1::Matrix3x2F::Identity());

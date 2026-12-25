@@ -42,7 +42,6 @@ struct Selection {
     void navigate(Frame& f, int key, int count, bool ctrl, bool shift) {
         if (!count)
             return;
-        const int cols = f.columns(count);
         int i = focus;
         if (key == VK_HOME || (i < 0 && key != VK_END))
             i = 0;
@@ -53,9 +52,9 @@ struct Selection {
         else if (key == VK_RIGHT)
             ++i;
         else if (key == VK_UP)
-            i -= cols;
+            i = f.adjacent(i, count, -1);
         else if (key == VK_DOWN)
-            i += cols;
+            i = f.adjacent(i, count, 1);
         i = std::clamp(i, 0, count - 1);
         f.reveal(i, count);
         if (ctrl && !shift)

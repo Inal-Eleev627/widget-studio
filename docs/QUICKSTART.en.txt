@@ -1,4 +1,4 @@
-Widget Studio 0.5.0  /  Windows x64
+Widget Studio 0.5.1  /  Windows x64
 
 Turn a folder into a drop
 
@@ -30,7 +30,8 @@ Getting started
    Style. Click a number to type a value. Enter or Tab confirms, Esc cancels.
    Values outside the supported range are clamped to the nearest limit.
 5. Icons match the desktop by default. Choose Small, Medium, Large or Adaptive
-   for another size. One cell can shrink to fit a very small outline.
+   for another size. Each row follows the outline, leaving room for the title,
+   selection and two lines of text. A fixed size shrinks only if no cell fits.
 6. In Shape, choose a state and one of six presets, or draw an outline.
    Freehand strokes close automatically. Deep indentations may be smoothed.
 7. In Title, choose a state and turn on Show title. Use the sliders or drag

@@ -277,6 +277,10 @@ void restore_layout(Space& s, const std::filesystem::path& path, const std::wstr
     int count = 0;
     if (!number(path, group, L"placements", count) || count <= 0 || count > max_items)
         return;
+    // Older builds stored positions relative to the shape's inscribed circle.
+    const float inset = s.open_shape.custom() && read(path, group, L"contourLayout") != L"1"
+                            ? *std::min_element(s.open_shape.radii.begin(), s.open_shape.radii.end())
+                            : 1.f;
     std::vector<std::wstring> ids;
     for (const auto& item : s.items)
         ids.push_back(placement_id(s, item, path));
@@ -292,8 +296,8 @@ void restore_layout(Space& s, const std::filesystem::path& path, const std::wstr
         auto& placement = s.items[index].placement;
         if (number(path, key, L"x", x) && number(path, key, L"y", y) && x >= 0 && x <= 800 && y >= 0 &&
             y <= 800) {
-            placement.x = x;
-            placement.y = y;
+            placement.x = static_cast<int>(std::lround(400 + (x - 400) * inset));
+            placement.y = static_cast<int>(std::lround(400 + (y - 400) * inset));
         }
         if (number(path, key, L"slot", slot) && slot >= 0 && static_cast<size_t>(slot) < s.items.size()) {
             placement.ordered = true;
@@ -441,7 +445,8 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
                      write_number(temporary, key, L"slot", p.ordered ? static_cast<int>(j) : -1);
             }
             if (placed)
-                ok = ok && write_number(temporary, group, L"placements", placed);
+                ok = ok && write_number(temporary, group, L"placements", placed) &&
+                     write_number(temporary, group, L"contourLayout", 1);
             for (std::size_t j = 0; ok && j < links.size(); ++j) {
                 const auto item_group = group + L".item." + std::to_wstring(j);
                 const auto& item = *links[j];
