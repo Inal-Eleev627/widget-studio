@@ -45,7 +45,7 @@ enum Action {
     Opacity,
     Blur,
     Duration,
-    Accent = 100,
+    Palette, ResetTint,
     Row = 200,
     Eye = 300
 };
@@ -220,9 +220,12 @@ struct Editor {
         if (!visible)
             g.DrawLine(&p, x, y + 18, x + 24, y - 3);
     }
-    void small_drop(Graphics& g, RectF r, int tint) {
+    unsigned tint_color(int tint,int custom) const {
         constexpr unsigned colors[]{0x7ab8ee, 0xb3a0e9, 0xf5b89f, 0x71d9bf, 0xf49ab9};
-        LinearGradientBrush b(r, color(colors[std::clamp(tint, 0, 4)]), color(0x223952), 45.f);
+        return custom<0?colors[std::clamp(tint,0,4)]:static_cast<unsigned>(custom);
+    }
+    void small_drop(Graphics& g, RectF r, int tint,int custom=-1) {
+        LinearGradientBrush b(r, color(tint_color(tint,custom)), color(0x223952), 45.f);
         g.FillEllipse(&b, r);
         Pen rim(color(0xe0f3ff, 190), 1.6f);
         g.DrawEllipse(&rim, r);
@@ -345,7 +348,7 @@ struct Editor {
                 shape(g, {12, y, 306, 70}, color(0x363c48), 11);
                 shape(g, {12, y + 9, 5, 52}, blue, 3);
             }
-            small_drop(g, {36, y + 10, 50, 50}, model.spaces[i].tint);
+            small_drop(g, {36, y + 10, 50, 50}, model.spaces[i].tint,model.spaces[i].custom_rgb);
             text(g, model.spaces[i].name, {98, y+5, 174, 34}, 21);
             const auto phase=model.phase(i);
             const auto dot=phase==Phase::Draft ? blue : phase==Phase::Modified ? color(0xffc06c) : color(0x7be0bc);
@@ -384,17 +387,15 @@ struct Editor {
         auto& s = model.current();
         if (model.tab == 0) {
             text(g,L"Оттенок воды",{1270,194,350,34},21);
-            constexpr unsigned colors[]{0x72c8fa, 0xb5a0e8, 0xffbb98, 0x78dfc3, 0xf6a0c3};
-            for (int i = 0; i < 5; ++i) {
-                const float x = 1296 + static_cast<float>(i) * 58;
-                SolidBrush b(color(colors[i]));
-                g.FillEllipse(&b, x - 19, 249.f, 38.f, 38.f);
-                if (s.tint == i) {
-                    Pen p(blue, 3);
-                    g.DrawEllipse(&p, x - 23, 245.f, 46.f, 46.f);
-                }
-                hit({x - 25, 243, 50, 50}, Accent + i);
-            }
+            const auto rgb=tint_color(s.tint,s.custom_rgb);
+            wchar_t hex[12]{};
+            swprintf_s(hex,L"#%06X",rgb);
+            shape(g,{1270,239,239,53},color(0x333944),10,color(0x4a515e));
+            shape(g,{1283,250,42,31},color(rgb),6);
+            text(g,hex,{1336,241,129,48},19);
+            text(g,L"…",{1462,235,38,53},24,blue);
+            hit({1270,239,239,53},Palette);
+            button(g,{1520,239,127,53},L"Сбросить",ResetTint);
             const auto monitor=studio::Diameters::for_space(s);
             auto size_slider=[&](int value,int action_id,float y,const wchar_t* name){
                 const int px=monitor.pixels(value);
@@ -613,9 +614,23 @@ struct Editor {
             if (n < model.spaces.size()) {
                 select_space(n);
             }
-        } else if (id >= Accent && id < Accent + 5) {
-            model.current().tint = id - Accent;
-            model.dirty = true;
+        } else if (id==Palette && !isolated) {
+            auto& current=model.current();
+            const auto rgb=tint_color(current.tint,current.custom_rgb);
+            static COLORREF colors[16]{};
+            CHOOSECOLORW dialog{sizeof(dialog)};
+            dialog.hwndOwner=window;
+            dialog.rgbResult=RGB(rgb>>16,(rgb>>8)&255,rgb&255);
+            dialog.lpCustColors=colors;
+            dialog.Flags=CC_FULLOPEN|CC_RGBINIT|CC_ANYCOLOR;
+            if(ChooseColorW(&dialog)){
+                current.custom_rgb=(GetRValue(dialog.rgbResult)<<16)|(GetGValue(dialog.rgbResult)<<8)|GetBValue(dialog.rgbResult);
+                model.dirty=true;
+            }
+        } else if (id==ResetTint) {
+            model.current().custom_rgb=-1;
+            model.current().tint=0;
+            model.dirty=true;
         } else if (id >= TabView && id <= TabMotion) {
             model.tab = id - TabView;
             status.clear();
@@ -947,9 +962,10 @@ bool tests(Editor& e) {
     e.action(Eye + static_cast<int>(e.model.selected));
     if (e.model.current().visible)
         return false;
-    e.action(Accent + 3);
+    e.model.current().custom_rgb=0x336699;
+    e.action(ResetTint);
     e.set_slider(Size, 1644);
-    if (e.model.current().tint != 3 || e.model.current().size != studio::Diameters::for_space(e.model.current()).dips(1.f))
+    if (e.model.current().custom_rgb!=-1 || e.model.current().tint != 0 || e.model.current().size != studio::Diameters::for_space(e.model.current()).dips(1.f))
         return false;
     const int closed=e.model.current().size;
     e.set_slider(OpenSize,1459);

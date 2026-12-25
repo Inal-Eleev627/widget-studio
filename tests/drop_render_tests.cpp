@@ -25,6 +25,14 @@ int wmain(int argc, wchar_t** argv) {
         }
         DeleteObject(h);
     }
+    auto tinted=drop;
+    tinted.custom_rgb=0xf32913;
+    HBITMAP warm=renderer.draw(tinted,{256,0});
+    BITMAP mode{};
+    if(!warm || !GetObjectW(warm,sizeof(mode),&mode)) return 8;
+    const auto* center=static_cast<BYTE*>(mode.bmBits)+(128*256+128)*4;
+    if(center[2]<=center[0]) return 9;
+    DeleteObject(warm);
     HWND recipient =
         CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
     studio::Space real;

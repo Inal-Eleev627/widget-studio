@@ -451,6 +451,11 @@ struct Renderer::Impl {
                                   {-.06f, .16f, .044f, 1},
                                   {.19f, -.01f, .075f, 1}};
         values.accent = tints[std::clamp(s.tint, 0, 4)];
+        if(s.custom_rgb>=0){
+            const auto rgb=s.custom_rgb;
+            values.accent={.55f*((rgb>>16)/255.f-.26f),.55f*(((rgb>>8)&255)/255.f-.37f),
+                .55f*((rgb&255)/255.f-.55f),1};
+        }
         values.mapping = {.22f, 0, .56f, 1};
         if (desktop) {
             MONITORINFO info{};
