@@ -1,5 +1,6 @@
 #include "core/spaces.hpp"
 #include "resize_cache.hpp"
+#include "numeric_value.hpp"
 #include "shape_pad.hpp"
 #include "title_panel.hpp"
 #include "core/diameters.hpp"
@@ -59,6 +60,7 @@ enum Action {
     Eye = 300
 };
 enum class Phase { Applied, Modified, Draft };
+enum class NumericField { None, ClosedDiameter, OpenDiameter, Opacity, Blur, Duration, TitleSize, TitleX, TitleY };
 struct Model {
     Phase phase(size_t index) const {
         if (originals.at(index).id.empty())
@@ -157,6 +159,10 @@ struct Editor {
     studio::Renderer renderer;
     std::unique_ptr<Bitmap> landscape;
     HWND window = nullptr, edit = nullptr;
+    HWND numeric_edit = nullptr;
+    HFONT numeric_font = nullptr;
+    WNDPROC numeric_original = nullptr;
+    NumericField numeric_field = NumericField::None;
     std::vector<Hit> hits;
     float sx = 1, sy = 1;
     int dragging = 0;
@@ -188,6 +194,135 @@ struct Editor {
         auto image = std::make_unique<Bitmap>(asset.c_str());
         if (image->GetLastStatus() == Ok)
             landscape = std::move(image);
+    }
+    static RectF numeric_rect(NumericField field) {
+        switch (field) {
+        case NumericField::ClosedDiameter: return {1510, 328, 136, 31};
+        case NumericField::OpenDiameter: return {1510, 421, 136, 31};
+        case NumericField::Opacity: return {1510, 513, 136, 31};
+        case NumericField::Blur: return {1510, 597, 136, 31};
+        case NumericField::Duration: return {1510, 270, 136, 31};
+        case NumericField::TitleSize: return {1545, 503, 102, 27};
+        case NumericField::TitleX: return {1545, 577, 102, 27};
+        case NumericField::TitleY: return {1545, 651, 102, 27};
+        default: return {};
+        }
+    }
+    NumericField numeric_at(float x, float y) const {
+        if (model.spaces.empty())
+            return NumericField::None;
+        for (const auto field : {NumericField::ClosedDiameter, NumericField::OpenDiameter,
+                                 NumericField::Opacity, NumericField::Blur, NumericField::Duration,
+                                 NumericField::TitleSize, NumericField::TitleX, NumericField::TitleY}) {
+            const int tab = field <= NumericField::Blur ? 0 :
+                            field == NumericField::Duration ? TabMotion - TabView : TabTitle - TabView;
+            if (model.tab == tab && numeric_rect(field).Contains(x, y))
+                return field;
+        }
+        return NumericField::None;
+    }
+    int* numeric_target(NumericField field) {
+        auto& space = model.current();
+        switch (field) {
+        case NumericField::ClosedDiameter: return &space.size;
+        case NumericField::OpenDiameter: return &space.expanded_size;
+        case NumericField::Opacity: return &space.transparency;
+        case NumericField::Blur: return &space.blur;
+        case NumericField::Duration: return &space.duration;
+        case NumericField::TitleSize: return &caption().size;
+        case NumericField::TitleX: return &caption().x;
+        case NumericField::TitleY: return &caption().y;
+        default: return nullptr;
+        }
+    }
+    static LRESULT CALLBACK numeric_procedure(HWND control, UINT message, WPARAM wp, LPARAM lp) {
+        auto* editor = reinterpret_cast<Editor*>(GetWindowLongPtrW(control, GWLP_USERDATA));
+        const auto original = editor->numeric_original;
+        if (message == WM_KEYDOWN) {
+            if (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_TAB) {
+                editor->finish_numeric(wp != VK_ESCAPE);
+                SetFocus(editor->window);
+                return 0;
+            }
+            if (wp == 'S' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+                editor->action(Apply);
+                SetFocus(editor->window);
+                return 0;
+            }
+        }
+        if (message == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_TAB))
+            return 0;
+        return CallWindowProcW(original, control, message, wp, lp);
+    }
+    bool begin_numeric(NumericField field) {
+        finish_numeric();
+        if (model.spaces.empty() || field == NumericField::None)
+            return false;
+        finish_rename();
+        const auto rect = numeric_rect(field);
+        const bool diameter = field == NumericField::ClosedDiameter || field == NumericField::OpenDiameter;
+        const int value = diameter ? studio::Diameters::for_space(model.current()).pixels(*numeric_target(field)) :
+                                     *numeric_target(field);
+        numeric_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", std::to_wstring(value).c_str(),
+                                      WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_RIGHT,
+                                      static_cast<int>(rect.X * sx), static_cast<int>(rect.Y * sy),
+                                      std::max(1, static_cast<int>(rect.Width * sx)),
+                                      std::max(1, static_cast<int>(rect.Height * sy)), window,
+                                      reinterpret_cast<HMENU>(102), GetModuleHandleW(nullptr), nullptr);
+        if (!numeric_edit)
+            return false;
+        numeric_field = field;
+        numeric_font = CreateFontW(-std::max(1, static_cast<int>(std::lround(20 * sy))), 0, 0, 0,
+                                   FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        if (numeric_font)
+            SendMessageW(numeric_edit, WM_SETFONT, reinterpret_cast<WPARAM>(numeric_font), TRUE);
+        SendMessageW(numeric_edit, EM_SETLIMITTEXT, 256, 0);
+        SendMessageW(numeric_edit, EM_SETSEL, 0, -1);
+        SetWindowLongPtrW(numeric_edit, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        numeric_original = reinterpret_cast<WNDPROC>(
+            SetWindowLongPtrW(numeric_edit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(numeric_procedure)));
+        SetFocus(numeric_edit);
+        return true;
+    }
+    void finish_numeric(bool commit = true) {
+        if (!numeric_edit)
+            return;
+        const HWND control = numeric_edit;
+        const auto field = numeric_field;
+        // Clear ownership before destruction sends synchronous focus notifications.
+        numeric_edit = nullptr;
+        numeric_field = NumericField::None;
+        if (commit && !model.spaces.empty()) {
+            wchar_t text[257]{};
+            GetWindowTextW(control, text, 257);
+            int minimum = 0, maximum = 100;
+            const bool diameter = field == NumericField::ClosedDiameter || field == NumericField::OpenDiameter;
+            const auto monitor = studio::Diameters::for_space(model.current());
+            if (diameter) { minimum = 1; maximum = monitor.limit(); }
+            else if (field == NumericField::Blur) maximum = 36;
+            else if (field == NumericField::Duration) { minimum = 300; maximum = 1600; }
+            else if (field == NumericField::TitleSize) {
+                minimum = studio::TitleStyle::min_size;
+                maximum = studio::TitleStyle::max_size;
+            }
+            if (const auto parsed = studio::parse_numeric_value(text, minimum, maximum)) {
+                int* target = numeric_target(field);
+                const int value = diameter ? monitor.dips(static_cast<float>(*parsed) / monitor.limit()) : *parsed;
+                if (*target != value) {
+                    *target = value;
+                    model.dirty = true;
+                }
+                status.clear();
+            } else
+                status = L"Введите целое число";
+        }
+        DestroyWindow(control);
+        if (numeric_font) {
+            DeleteObject(numeric_font);
+            numeric_font = nullptr;
+        }
+        invalidate();
     }
     void invalidate() {
         if (window)
@@ -597,6 +732,7 @@ struct Editor {
             folder_watch.watch(window, model.current());
     }
     void select_space(size_t index) {
+        finish_numeric();
         if (index >= model.spaces.size())
             return;
         preview_row=preview_delta=0;
@@ -670,6 +806,7 @@ struct Editor {
         return true;
     }
     void begin_rename() {
+        finish_numeric();
         if (edit)
             return;
         ensure_selected_visible();
@@ -708,6 +845,7 @@ struct Editor {
         invalidate();
     }
     void apply() {
+        finish_numeric();
         if (isolated) {
             status = L"Тест: изменения проверены";
             model.originals = model.spaces;
@@ -729,6 +867,7 @@ struct Editor {
         model.dirty = false;
     }
     void action(int id) {
+        finish_numeric();
         if (model.spaces.empty() && id > 0 && id != Add && id != Apply && id != Settings)
             return;
         if (edit && id != Rename)
@@ -888,6 +1027,26 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     }
     case WM_ERASEBKGND:
         return 1;
+    case WM_CTLCOLOREDIT:
+        if (reinterpret_cast<HWND>(lp) == e->numeric_edit) {
+            const auto dc = reinterpret_cast<HDC>(wp);
+            SetTextColor(dc, RGB(244, 245, 248));
+            SetBkColor(dc, RGB(30, 34, 43));
+            SetDCBrushColor(dc, RGB(30, 34, 43));
+            return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+        }
+        break;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT && reinterpret_cast<HWND>(wp) == window) {
+            POINT point{};
+            GetCursorPos(&point);
+            ScreenToClient(window, &point);
+            if (e->numeric_at(point.x / e->sx, point.y / e->sy) != NumericField::None) {
+                SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
+                return TRUE;
+            }
+        }
+        break;
     case studio::icon_ready:
         e->invalidate();
         return 0;
@@ -921,6 +1080,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         e->invalidate();
         return 0;
     case WM_SIZE:
+        e->finish_numeric();
         e->invalidate();
         return 0;
     case WM_GETMINMAXINFO: {
@@ -961,6 +1121,10 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         SetFocus(window);
         const float x = static_cast<float>(GET_X_LPARAM(lp)) / e->sx,
                     y = static_cast<float>(GET_Y_LPARAM(lp)) / e->sy;
+        if (const auto field = e->numeric_at(x, y); field != NumericField::None) {
+            e->begin_numeric(field);
+            return 0;
+        }
         if (!e->model.spaces.empty() && e->model.tab == TabShape - TabView && e->pad.begin(x, y)) {
             SetCapture(window);
             e->invalidate();
@@ -1058,6 +1222,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_COMMAND:
+        if (LOWORD(wp) == 102 && HIWORD(wp) == EN_KILLFOCUS)
+            e->finish_numeric();
         if (LOWORD(wp) == 101 && HIWORD(wp) == EN_KILLFOCUS)
             e->finish_rename();
         return 0;
@@ -1069,6 +1235,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         break;
     case WM_CLOSE:
+        e->finish_numeric();
         e->finish_rename();
         if (!e->isolated && e->model.dirty) {
             const int result = MessageBoxW(window, L"Применить изменения перед закрытием?", L"Widget Studio",
@@ -1084,6 +1251,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         DestroyWindow(window);
         return 0;
     case WM_DESTROY:
+        e->finish_numeric(false);
         e->folder_watch.reset();
         PostQuitMessage(0);
         return 0;
@@ -1106,8 +1274,114 @@ bool save_snapshot(Editor& editor, const wchar_t* path) {
         return false;
     return bitmap.Save(path, &png, nullptr) == Ok;
 }
-bool tests(Editor& e) {
+bool numeric_tests(Editor& e) {
     e.isolated = true;
+    // Exercise the real child EDIT and window messages without showing the editor or saving settings.
+    e.model = Model(studio::defaults());
+    for (const auto field : {NumericField::ClosedDiameter, NumericField::OpenDiameter,
+                             NumericField::Opacity, NumericField::Blur, NumericField::Duration,
+                             NumericField::TitleSize, NumericField::TitleX, NumericField::TitleY}) {
+        e.model.tab = field <= NumericField::Blur ? 0 :
+                      field == NumericField::Duration ? TabMotion - TabView : TabTitle - TabView;
+        const auto rect = Editor::numeric_rect(field);
+        if (e.numeric_at(rect.X + rect.Width / 2, rect.Y + rect.Height / 2) != field)
+            return false;
+        SendMessageW(e.window, WM_LBUTTONDOWN, MK_LBUTTON,
+                     MAKELPARAM(static_cast<int>((rect.X + rect.Width / 2) * e.sx),
+                                static_cast<int>((rect.Y + rect.Height / 2) * e.sy)));
+        if (!e.numeric_edit || e.numeric_field != field)
+            return false;
+        SendMessageW(e.numeric_edit, WM_KEYDOWN, VK_ESCAPE, 0);
+    }
+    if (e.model.dirty || e.numeric_at(1600, 800) != NumericField::None)
+        return false;
+    if (!e.begin_numeric(NumericField::Opacity) || !e.numeric_edit)
+        return false;
+    SetWindowTextW(e.numeric_edit, L"99999999999999999999999999");
+    SendMessageW(e.numeric_edit, WM_KEYDOWN, VK_RETURN, 0);
+    if (e.numeric_edit || e.model.current().transparency != 100 || !e.model.dirty ||
+        e.model.phase(0) != Phase::Modified)
+        return false;
+    e.model = Model(studio::defaults());
+    const auto opacity = e.model.current().transparency;
+    if (!e.begin_numeric(NumericField::Opacity))
+        return false;
+    SetWindowTextW(e.numeric_edit, L"-900");
+    SendMessageW(e.numeric_edit, WM_KEYDOWN, VK_ESCAPE, 0);
+    if (e.numeric_edit || e.model.current().transparency != opacity || e.model.dirty)
+        return false;
+    if (!e.begin_numeric(NumericField::Opacity))
+        return false;
+    SetWindowTextW(e.numeric_edit, L"12x");
+    SendMessageW(e.window, WM_COMMAND, MAKEWPARAM(102, EN_KILLFOCUS), reinterpret_cast<LPARAM>(e.numeric_edit));
+    if (e.numeric_edit || e.model.current().transparency != opacity || e.model.dirty || e.status.empty())
+        return false;
+    if (!e.begin_numeric(NumericField::Blur))
+        return false;
+    SetWindowTextW(e.numeric_edit, L"-9");
+    SendMessageW(e.window, WM_COMMAND, MAKEWPARAM(102, EN_KILLFOCUS), reinterpret_cast<LPARAM>(e.numeric_edit));
+    if (e.numeric_edit || e.model.current().blur != 0)
+        return false;
+    if (!e.begin_numeric(NumericField::Duration))
+        return false;
+    SetWindowTextW(e.numeric_edit, L"2000");
+    e.action(Apply);
+    if (e.numeric_edit || e.model.current().duration != 1600 || e.model.dirty || e.model.phase(0) != Phase::Applied)
+        return false;
+    for (const auto field : {NumericField::ClosedDiameter, NumericField::OpenDiameter}) {
+        if (!e.begin_numeric(field))
+            return false;
+        SetWindowTextW(e.numeric_edit, L"9999999999999999999999999");
+        SendMessageW(e.numeric_edit, WM_KEYDOWN, VK_RETURN, 0);
+        const auto monitor = studio::Diameters::for_space(e.model.current());
+        const int value = field == NumericField::ClosedDiameter ? e.model.current().size : e.model.current().expanded_size;
+        if (value != monitor.dips(1.f))
+            return false;
+    }
+    if (!e.begin_numeric(NumericField::ClosedDiameter))
+        return false;
+    SetWindowTextW(e.numeric_edit, L"240");
+    SendMessageW(e.numeric_edit, WM_KEYDOWN, VK_RETURN, 0);
+    const auto monitor = studio::Diameters::for_space(e.model.current());
+    const int pixels = std::min(240, monitor.limit());
+    if (e.model.current().size != monitor.dips(static_cast<float>(pixels) / monitor.limit()))
+        return false;
+    const studio::Diameters scaled{{0, 0, 1800, 1200}, 144};
+    const int scaled_dips = scaled.dips(240.f / scaled.limit());
+    if (scaled_dips != 160 || scaled.pixels(scaled_dips) != 240)
+        return false;
+    e.action(TabTitle);
+    e.action(Closed);
+    const auto open_title = e.model.current().open_title;
+    for (const auto field : {NumericField::TitleSize, NumericField::TitleX, NumericField::TitleY}) {
+        if (!e.begin_numeric(field))
+            return false;
+        SetWindowTextW(e.numeric_edit, field == NumericField::TitleX ? L"-10" : L"9999");
+        SendMessageW(e.numeric_edit, WM_KEYDOWN, VK_TAB, 0);
+    }
+    if (e.caption().size != studio::TitleStyle::max_size || e.caption().x != 0 || e.caption().y != 100 ||
+        e.model.current().open_title != open_title)
+        return false;
+    if (!e.begin_numeric(NumericField::TitleX))
+        return false;
+    SetWindowTextW(e.numeric_edit, L"25");
+    e.action(Expanded);
+    if (e.numeric_edit || e.model.current().closed_title.x != 25 || e.caption() != open_title)
+        return false;
+    e.model = Model(studio::defaults());
+    e.model.dirty = false;
+    if (!e.begin_numeric(NumericField::Opacity))
+        return false;
+    SetWindowTextW(e.numeric_edit, std::to_wstring(e.model.current().transparency).c_str());
+    SendMessageW(e.numeric_edit, WM_KEYDOWN, VK_RETURN, 0);
+    return !e.model.dirty;
+}
+bool tests(Editor& e) {
+    if (!numeric_tests(e))
+        return false;
+    e.model = Model(studio::defaults());
+    e.model.tab = 0;
+    e.edit_open = true;
     HDC dc = CreateCompatibleDC(nullptr);
     HBITMAP image = CreateBitmap(1720, 1000, 1, 32, nullptr);
     auto previous = SelectObject(dc, image);
