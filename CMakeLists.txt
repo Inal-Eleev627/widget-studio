@@ -22,6 +22,7 @@ if(WIN32)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_subdirectory(src/core)
     add_subdirectory(src/graphics)
+    add_subdirectory(src/runtime)
 endif()
 
 if(BUILD_TESTING)
