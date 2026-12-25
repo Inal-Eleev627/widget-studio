@@ -23,6 +23,8 @@ struct Frame {
     std::bitset<max_items> cut{};
     RECT marquee{};
     IconGrid grid;
+    std::vector<ShapePoint> centers;
+    POINT drag_delta{}; // Transient screen pixels, never used for hit testing.
     int row = 0, wheel_delta = 0;
     int columns(int count) const;
     int overflow(int count) const;

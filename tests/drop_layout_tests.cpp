@@ -75,6 +75,34 @@ int main() {
     }
     sizes.reveal(0, 85);
     expect(sizes.first(85) == 0 && !sizes.wheel(120, 85), "clamp at top");
+    Space games;
+    games.items.resize(7);
+    games.items[0] = {L"Game", L"C:\\Sample\\Game.url", -1};
+    Frame drop{956, 1};
+    set_diameters(drop, 124, 954, &games);
+    configure_icons(drop, games, 954, 1.5f, 48);
+    expect(drop.columns(7) == 4, "seven shortcuts, four across");
+    const auto first = water::slot(drop, 7, 0);
+    const POINT origin{std::lround(drop.position(first.x)), std::lround(drop.position(first.y))};
+    const POINT destination{origin.x - 150, origin.y + 40};
+    drop.selected.set(0);
+    expect(water::place_selection(games, drop, {-150, 40}), "move first shortcut into blank water on left");
+    configure_icons(drop, games, 954, 1.5f, 48);
+    expect(item_at(games, drop, destination) == 0 && item_at(games, drop, origin) == -1,
+           "move both artwork and hit region");
+    const auto placed = games.items;
+    Frame preview{478, 1};
+    set_diameters(preview, 62, 477, &games);
+    configure_icons(preview, games, 477, .75f, 48);
+    expect(item_at(games, preview, {destination.x / 2, destination.y / 2}) == 0 && games.items == placed,
+           "scaled preview uses the same location");
+    drop.selected.set(1);
+    const auto other = water::slot(drop, 7, 1);
+    expect(water::place_selection(games, drop, {0, -75}), "selected icons move together");
+    configure_icons(drop, games, 954, 1.5f, 48);
+    expect(water::slot(drop, 7, 1).y < other.y &&
+               item_at(games, drop, {destination.x, destination.y - 75}) == 0,
+           "group location");
     Space water;
     water.items.resize(9);
     Frame shape{800, 1.f};

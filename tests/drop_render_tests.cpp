@@ -124,6 +124,15 @@ int wmain(int argc, wchar_t** argv) {
         return 20;
     if (!open.wheel(120, 9) || sample() != first_page)
         return 21;
+    real.items.resize(7);
+    studio::set_diameters(open, 62, 400, &real);
+    studio::configure_icons(open, real, 400, .625f, 48);
+    const auto automatic = sample();
+    real.items[0].placement = {125, 370, false};
+    studio::configure_icons(open, real, 400, .625f, 48);
+    const auto moved = sample();
+    if (automatic.empty() || moved.empty() || moved == automatic)
+        return 22;
     DestroyWindow(recipient);
     if (pending.empty() || resolved.empty() || pending == resolved)
         return 6;

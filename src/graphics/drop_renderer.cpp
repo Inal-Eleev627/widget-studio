@@ -494,6 +494,12 @@ struct Renderer::Impl {
             const auto& item = s.items[i];
             const auto& name = item.sample >= 0 && item.sample < 9 ? sample_name(item.sample) : item.name;
             auto v = pose(i, n, u, &f);
+            const bool dragging = f.selected[i] && (f.drag_delta.x || f.drag_delta.y);
+            if (dragging) {
+                v.x += f.drag_delta.x * 800.f / (side * f.content_zoom);
+                v.y += f.drag_delta.y * 800.f / (side * f.content_zoom);
+                v.opacity *= .85f;
+            }
             if (v.opacity <= 0)
                 continue;
             const auto local = D2D1::Matrix3x2F::Rotation(v.angle * 57.29578f) *
@@ -534,8 +540,9 @@ struct Renderer::Impl {
                 continue;
             }
             constexpr float labels[]{213, 405, 603, 214, 405, 602, 214, 405, 602};
-            const float baseline = (n == 9 ? (i < 3 ? 315.5f : i < 6 ? 470.5f : 631.f) : v.y + 65.f);
-            const float shift = n == 9 ? labels[i] - v.x : 0;
+            const bool original = n == 9 && !dragging && f.centers.empty();
+            const float baseline = (original ? (i < 3 ? 315.5f : i < 6 ? 470.5f : 631.f) : v.y + 65.f);
+            const float shift = original ? labels[i] - v.x : 0;
             if (item.sample < 0)
                 text(name, file_label.Get(), 0, 60, 164, captions);
             else

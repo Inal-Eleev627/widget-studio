@@ -46,7 +46,8 @@ struct FolderDrop::Target final : IDropTarget {
     std::function<bool()> before;
     Microsoft::WRL::ComPtr<IDropTarget> shell;
     std::wstring space_id;
-    bool dropping = false;
+    bool dropping = false, outgoing = false;
+    std::optional<POINT> returned;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
         if (!result)
             return E_POINTER;
@@ -74,6 +75,8 @@ struct FolderDrop::Target final : IDropTarget {
     HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD keys, POINTL p, DWORD* effect) override {
         if (!effect)
             return E_POINTER;
+        if (outgoing)
+            return DragOver(keys, p, effect);
         Space* s = window ? destination() : nullptr;
         if (s && data && ensure_folder(*s)) {
             space_id = s->id;
@@ -91,6 +94,10 @@ struct FolderDrop::Target final : IDropTarget {
     HRESULT STDMETHODCALLTYPE DragOver(DWORD keys, POINTL p, DWORD* effect) override {
         if (!effect)
             return E_POINTER;
+        if (outgoing) {
+            *effect = inside(p) ? (*effect & DROPEFFECT_MOVE) : DROPEFFECT_NONE;
+            return S_OK;
+        }
         if (shell && inside(p))
             return shell->DragOver(keys, p, effect);
         *effect = DROPEFFECT_NONE;
@@ -107,6 +114,16 @@ struct FolderDrop::Target final : IDropTarget {
     HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD keys, POINTL p, DWORD* effect) override {
         if (!effect)
             return E_POINTER;
+        if (outgoing) {
+            if (data && inside(p)) {
+                POINT local{p.x, p.y};
+                ScreenToClient(window, &local);
+                returned = local;
+            }
+            // No file was transferred. Never signal that the source should delete it.
+            *effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
         dropping = true;
         const auto valid = [&] {
             const auto* s = window ? destination() : nullptr;
@@ -149,7 +166,18 @@ bool FolderDrop::attach(HWND window, std::function<Space*()> destination, std::f
     target = nullptr;
     return false;
 }
-bool FolderDrop::active() const { return target && (target->dropping || target->shell); }
+std::optional<POINT> FolderDrop::run_drag(const std::function<void(IDropTarget&)>& start) {
+    // DoDragDrop pumps a nested message loop; retain the exact source registration.
+    Microsoft::WRL::ComPtr<Target> source(target);
+    if (!source || source->outgoing)
+        return {};
+    source->returned.reset();
+    source->outgoing = true;
+    start(*source.Get());
+    source->outgoing = false;
+    return std::exchange(source->returned, std::nullopt);
+}
+bool FolderDrop::active() const { return target && (target->dropping || target->outgoing || target->shell); }
 void FolderDrop::detach() {
     if (!target)
         return;

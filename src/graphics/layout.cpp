@@ -23,7 +23,7 @@ Slot slot(int count, int index) {
     return {400 + ((index % cols) - (cells - 1) * .5f) * 180 * scale,
             409 + (row - (rows - 1) * .5f) * 152 * scale, scale};
 }
-Slot slot(const Frame& f, int count, int index) {
+static Slot automatic_slot(const Frame& f, int count, int index) {
     const auto& g = f.grid;
     if (!g.columns)
         return slot(std::min(count, 36), index - f.first(count));
@@ -33,6 +33,99 @@ Slot slot(const Frame& f, int count, int index) {
             426.f + (row - f.first(count) / g.columns - (rows - 1) * .5f) * g.height -
                 (g.height - g.icon) * .36f,
             g.icon / 82.f};
+}
+Slot slot(const Frame& f, int count, int index) {
+    auto cell = automatic_slot(f, count, index);
+    if (f.centers.size() == static_cast<size_t>(count)) {
+        cell.x = f.centers[index].x;
+        cell.y = f.centers[index].y;
+    }
+    return cell;
+}
+static bool fits(const Frame& f, const Space& space, const std::vector<ShapePoint>& points, int i) {
+    const auto& g = f.grid;
+    const auto cell = automatic_slot(f, static_cast<int>(points.size()), i);
+    const float w = g.columns ? g.width : 166.f * cell.scale, h = g.columns ? g.height : 152.f * cell.scale;
+    const float lift = g.columns ? (g.height - g.icon) * .36f : 22.f * cell.scale;
+    const auto p = points[i];
+    for (size_t j = 0; j < points.size(); ++j)
+        if (static_cast<int>(j) != i && std::abs(points[j].x - p.x) < w * .96f &&
+            std::abs(points[j].y - p.y) < h * .96f)
+            return false;
+    // Test against the final open contour even while the drop animates.
+    const auto& shape = space.open_shape;
+    const bool custom = shape.custom();
+    const float inset = custom ? *std::min_element(shape.radii.begin(), shape.radii.end()) : 1.f;
+    for (int a : {-1, 0, 1})
+        for (int b : {-1, 0, 1}) {
+            const float x = p.x - 400 + w * .48f * a, y = p.y - 400 + lift + h * .48f * b;
+            const float angle = std::atan2(y, x) * 64.f / std::numbers::pi_v<float> + 128;
+            const int lo = static_cast<int>(angle);
+            const auto boundary = [&](int k) {
+                return custom ? 384.f * shape.radii[k & 127] / inset : open[k & 127];
+            };
+            const float r = std::lerp(boundary(lo), boundary(lo + 1), angle - lo);
+            if (x * x + y * y > r * r)
+                return false;
+        }
+    return true;
+}
+static void resolve_positions(Frame& f, const Space& space) {
+    f.centers.clear();
+    const int n = static_cast<int>(space.items.size());
+    if (f.overflow(n) || std::none_of(space.items.begin(), space.items.end(),
+                                      [](const auto& item) { return item.placement.x >= 0; }))
+        return;
+    for (int i = 0; i < n; ++i) {
+        const auto& p = space.items[i].placement;
+        const auto cell = automatic_slot(f, n, i);
+        f.centers.push_back(p.x < 0 ? ShapePoint{cell.x, cell.y}
+                                    : ShapePoint{static_cast<float>(p.x), static_cast<float>(p.y)});
+    }
+    // A changed grid or contour must not make any icon inaccessible.
+    for (int i = 0; i < n; ++i)
+        if (space.items[i].placement.x >= 0 && !fits(f, space, f.centers, i)) {
+            f.centers.clear();
+            return;
+        }
+}
+bool place_selection(Space& space, const Frame& f, POINT delta) {
+    const int n = static_cast<int>(space.items.size());
+    if (!n || f.side <= 0 || f.progress < .99f || f.overflow(n) || !f.selected.any())
+        return false;
+    std::vector<ShapePoint> centers;
+    for (int i = 0; i < n; ++i) {
+        const auto cell = slot(f, n, i);
+        centers.push_back({cell.x, cell.y});
+    }
+    const float unit = 800.f / (f.side * f.content_zoom);
+    auto candidate = centers;
+    // Stop at the nearest valid position on this drag line if the rim is too close.
+    for (int step = 32; step > 0; --step) {
+        for (int i = 0; i < n; ++i)
+            if (f.selected[i])
+                candidate[i] = {std::round(centers[i].x + delta.x * unit * step / 32),
+                                std::round(centers[i].y + delta.y * unit * step / 32)};
+        bool valid = true;
+        for (int i = 0; i < n && valid; ++i)
+            if (f.selected[i])
+                valid = fits(f, space, candidate, i);
+        if (!valid)
+            continue;
+        bool changed = false;
+        for (int i = 0; i < n; ++i)
+            if (f.selected[i]) {
+                auto& p = space.items[i].placement;
+                if (std::abs(candidate[i].x - centers[i].x) < 1 &&
+                    std::abs(candidate[i].y - centers[i].y) < 1)
+                    continue;
+                p.x = static_cast<int>(candidate[i].x);
+                p.y = static_cast<int>(candidate[i].y);
+                changed = true;
+            }
+        return changed;
+    }
+    return false;
 }
 } // namespace studio::water
 
@@ -70,8 +163,10 @@ void Frame::reveal(int index, int count) {
 void configure_icons(Frame& f, const Space& space, float open_pixels, float pixels_per_dip,
                      int desktop_size) {
     f.grid = {};
-    if (space.icon_mode == IconMode::Adaptive || open_pixels <= 0)
+    if (space.icon_mode == IconMode::Adaptive || open_pixels <= 0) {
+        water::resolve_positions(f, space);
         return;
+    }
     const auto& shape = space.open_shape;
     const float inset = shape.custom() ? *std::min_element(shape.radii.begin(), shape.radii.end()) : 1.f;
     const int dip = space.icon_mode == IconMode::Small    ? 32
@@ -89,6 +184,7 @@ void configure_icons(Frame& f, const Space& space, float open_pixels, float pixe
     g.font = 12.f * unit;
     g.columns = std::max(1, static_cast<int>(528.f / g.width));
     g.rows = std::max(1, static_cast<int>(464.f / g.height));
+    water::resolve_positions(f, space);
 }
 void set_diameters(Frame& f, float closed, float opened, const Space* space) {
     const float t = water::spread(f.progress);

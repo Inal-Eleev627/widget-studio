@@ -1,4 +1,4 @@
-Widget Studio 0.4  /  Windows x64
+Widget Studio 0.4.1  /  Windows x64
 
 Getting started
 
@@ -32,6 +32,10 @@ Ctrl copies, Shift moves and Ctrl+Shift creates a shortcut.
 File actions take effect immediately. Operations on external references affect
 the original files. Shortcut files (.lnk and .url) are separate items.
 The first real item replaces the sample files.
+
+Drag an icon to free space inside the drop or onto another icon to swap them.
+Scrollable rows snap to cells. Press Esc to cancel. Drag outside the outline to
+transfer files using Explorer.
 
 Click once to select. Double-click or press Enter to open. Ctrl toggles an
 item, Shift extends the selection. Drag over blank water for a selection box.

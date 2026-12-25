@@ -223,6 +223,47 @@ std::filesystem::path config_path() {
     CoTaskMemFree(local);
     return result;
 }
+bool same_item(const Item& a, const Item& b) {
+    return a.sample == b.sample && (a.sample >= 0 || !_wcsicmp(a.path.c_str(), b.path.c_str()));
+}
+namespace {
+std::wstring placement_id(const Space& s, const Item& item, const std::filesystem::path& path) {
+    if (item.sample >= 0)
+        return L"demo:" + std::to_wstring(item.sample);
+    if (managed_item(s, item, path))
+        return L"file:" + std::filesystem::path(item.path).filename().wstring();
+    return L"link:" + item.path;
+}
+void restore_layout(Space& s, const std::filesystem::path& path, const std::wstring& group) {
+    int count = 0;
+    if (!number(path, group, L"placements", count) || count <= 0 || count > max_items)
+        return;
+    std::vector<std::wstring> ids;
+    for (const auto& item : s.items)
+        ids.push_back(placement_id(s, item, path));
+    for (int i = 0; i < count; ++i) {
+        const auto key = group + L".placement." + std::to_wstring(i);
+        const auto id = read(path, key, L"item");
+        const auto found = std::find_if(
+            ids.begin(), ids.end(), [&](const auto& value) { return !_wcsicmp(value.c_str(), id.c_str()); });
+        if (found == ids.end())
+            continue;
+        const size_t index = static_cast<size_t>(found - ids.begin());
+        int x = -1, y = -1, slot = -1;
+        auto& placement = s.items[index].placement;
+        if (number(path, key, L"x", x) && number(path, key, L"y", y) && x >= 0 && x <= 800 && y >= 0 &&
+            y <= 800) {
+            placement.x = x;
+            placement.y = y;
+        }
+        if (number(path, key, L"slot", slot) && slot >= 0 && static_cast<size_t>(slot) < s.items.size()) {
+            placement.ordered = true;
+            std::swap(s.items[index], s.items[slot]);
+            std::swap(ids[index], ids[slot]);
+        }
+    }
+}
+} // namespace
 Spaces load_spaces(const std::filesystem::path& input) {
     try {
         if (input.empty())
@@ -283,8 +324,10 @@ Spaces load_spaces(const std::filesystem::path& input) {
         }
         if (!valid(spaces))
             return defaults();
-        for (auto& s : spaces)
-            refresh_folder(s, path);
+        for (size_t i = 0; i < spaces.size(); ++i) {
+            refresh_folder(spaces[i], path);
+            restore_layout(spaces[i], path, section(i));
+        }
         return spaces;
     } catch (const std::filesystem::filesystem_error&) {
         return defaults();
@@ -338,6 +381,19 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
                  write_number(temporary, group, L"ripple", s.ripple) &&
                  write_number(temporary, group, L"visible", s.visible) &&
                  write_number(temporary, group, L"items", static_cast<int>(links.size()));
+            int placed = 0;
+            for (size_t j = 0; ok && j < s.items.size(); ++j) {
+                const auto& item = s.items[j];
+                const auto& p = item.placement;
+                if (p == Placement{})
+                    continue;
+                const auto key = group + L".placement." + std::to_wstring(placed++);
+                ok = write_text(temporary, key, L"item", placement_id(s, item, path)) &&
+                     write_number(temporary, key, L"x", p.x) && write_number(temporary, key, L"y", p.y) &&
+                     write_number(temporary, key, L"slot", p.ordered ? static_cast<int>(j) : -1);
+            }
+            if (placed)
+                ok = ok && write_number(temporary, group, L"placements", placed);
             for (std::size_t j = 0; ok && j < links.size(); ++j) {
                 const auto item_group = group + L".item." + std::to_wstring(j);
                 const auto& item = *links[j];

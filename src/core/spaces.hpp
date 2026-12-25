@@ -8,10 +8,16 @@
 
 namespace studio {
 std::wstring new_space_id();
+struct Placement {
+    int x = -1, y = -1; // Icon center in the open 800-unit drawing, or automatic.
+    bool ordered = false;
+    bool operator==(const Placement&) const = default;
+};
 struct Item {
     std::wstring name;
     std::wstring path; // empty only for preview samples
     int sample = -1;   // 0..8 = artwork for the starter set
+    Placement placement{};
     bool operator==(const Item&) const = default;
 };
 enum class IconMode { Desktop, Small, Medium, Large, Adaptive };
@@ -35,6 +41,7 @@ struct Space {
     std::wstring id = new_space_id();
     bool operator==(const Space&) const = default;
 };
+bool same_item(const Item& a, const Item& b);
 using Spaces = std::vector<Space>;
 inline constexpr int max_items = 1024;
 inline constexpr int max_spaces = 16;

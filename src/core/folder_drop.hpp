@@ -2,6 +2,8 @@
 #include "spaces.hpp"
 #include <windows.h>
 #include <functional>
+#include <optional>
+#include <oleidl.h>
 
 namespace studio {
 inline constexpr UINT folder_change = WM_APP + 77;
@@ -30,6 +32,8 @@ class FolderDrop {
     bool attach(HWND window, std::function<Space*()> destination, std::function<void()> changed,
                 std::function<bool(POINT)> hover = {}, std::function<void()> leave = {},
                 std::function<bool()> before_drop = {});
+    // A native drag that comes back to its source is a layout edit, not a file transfer.
+    std::optional<POINT> run_drag(const std::function<void(IDropTarget&)>& start);
     void detach();
     bool active() const;
 };

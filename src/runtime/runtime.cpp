@@ -91,7 +91,9 @@ struct Widget {
     float ripple = 1.0F;
     bool timer = false, grace = false, tracking = false, hovered = false;
     bool composed = true;
-    bool pressed = false, moving = false;
+    bool pressed = false, moving = false, arranging = false;
+    void place_items(POINT point);
+    void cancel_arrangement();
     int pressed_item = -1;
     POINT press_screen{}, origin{};
     unsigned frames = 0;
@@ -308,6 +310,69 @@ void Widget::advance(double elapsed) {
         timer = false;
     }
 }
+void Widget::cancel_arrangement() {
+    pressed = arranging = delay_select = false;
+    frame.drag_delta = {};
+    if (GetCapture() == window)
+        ReleaseCapture();
+    render();
+}
+void Widget::place_items(POINT point) {
+    frame.drag_delta = {};
+    const int count = static_cast<int>(space.items.size());
+    if (pressed_item < 0 || pressed_item >= count || !studio::inside(frame, point)) {
+        render();
+        return;
+    }
+    int hit = studio::item_at(space, frame, point);
+    if (hit < 0 && frame.overflow(count) && frame.selected.count() == 1) {
+        // Keep scrollable rows packed. Snap a drop in a gap to its nearest visible cell.
+        float best = static_cast<float>(frame.side) * 2;
+        for (int i = frame.first(count), end = frame.last(count); i < end; ++i) {
+            const auto v = studio::water::slot(frame, count, i);
+            const float distance = std::hypot(frame.position(v.x) - point.x, frame.position(v.y) - point.y);
+            if (distance < best) {
+                best = distance;
+                hit = i;
+            }
+        }
+    }
+    bool changed = false;
+    if (hit >= 0 && hit != pressed_item && frame.selected.count() == 1) {
+        // Exchange the contents, keeping each cell's position and cut state consistent.
+        auto& a = space.items[pressed_item];
+        auto& b = space.items[hit];
+        std::swap(a, b);
+        std::swap(a.placement, b.placement);
+        a.placement.ordered = b.placement.ordered = true;
+        const bool cut = frame.cut[pressed_item];
+        frame.cut.set(pressed_item, frame.cut[hit]);
+        frame.cut.set(hit, cut);
+        selection.select(frame, hit);
+        changed = true;
+    } else {
+        changed =
+            studio::water::place_selection(space, frame, {point.x - press_local.x, point.y - press_local.y});
+    }
+    if (changed) {
+        app.persist(*this, [&](studio::Space& current) {
+            // Preserve any independent file and Studio changes received during the gesture.
+            for (size_t i = 0; i < space.items.size(); ++i) {
+                const auto& item = space.items[i];
+                if (item.placement == studio::Placement{})
+                    continue;
+                auto it = std::find_if(current.items.begin(), current.items.end(),
+                                       [&](const auto& saved) { return studio::same_item(saved, item); });
+                if (it == current.items.end())
+                    continue;
+                it->placement = item.placement;
+                if (item.placement.ordered && i < current.items.size())
+                    std::swap(*it, current.items[i]);
+            }
+        });
+    }
+    render();
+}
 void Widget::pointer_move(POINT point, WPARAM keys) {
     if (pressed && (keys & MK_LBUTTON)) {
         POINT screen = point;
@@ -318,16 +383,33 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
             render();
             return;
         }
-        if (!moving &&
-            (std::abs(dx) >= GetSystemMetrics(SM_CXDRAG) || std::abs(dy) >= GetSystemMetrics(SM_CYDRAG))) {
+        if (!moving && (arranging || std::abs(dx) >= GetSystemMetrics(SM_CXDRAG) ||
+                        std::abs(dy) >= GetSystemMetrics(SM_CYDRAG))) {
             if (pressed_item >= 0 && static_cast<size_t>(pressed_item) < space.items.size()) {
+                if (studio::inside(frame, point)) {
+                    if (!frame.selected[pressed_item])
+                        return;
+                    arranging = true;
+                    delay_select = false;
+                    frame.drag_delta = {dx, dy};
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+                    render();
+                    return;
+                }
+                // OLE owns the pointer only after it crosses the source silhouette.
                 const auto paths = selected_paths();
-                pressed = false;
+                pressed = arranging = false;
+                frame.drag_delta = {};
                 ReleaseCapture();
+                render();
                 if (!app.test && !paths.empty()) {
                     busy = true;
-                    studio::shell::drag(window, paths);
-                    after_operation(paths);
+                    const auto returned =
+                        target.run_drag([&](IDropTarget&) { studio::shell::drag(window, paths); });
+                    if (returned)
+                        place_items(*returned);
+                    else
+                        after_operation(paths);
                     busy = false;
                     resume_hover();
                 }
@@ -707,6 +789,11 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_SYSKEYDOWN:
         if (message == WM_SYSKEYDOWN && wparam != VK_RETURN)
             break;
+        if (pressed && pressed_item >= 0) {
+            if (wparam == VK_ESCAPE)
+                cancel_arrangement();
+            return 0;
+        }
         if (!busy && !edit && frame.progress >= .99f) {
             busy = true;
             if (wparam == VK_INSERT && GetKeyState(VK_SHIFT) < 0)
@@ -778,7 +865,10 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_LBUTTONUP:
         if (pressed) {
             pressed = false;
-            if (moving)
+            if (arranging) {
+                arranging = false;
+                place_items({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+            } else if (moving)
                 save_position();
             else if (marquee) {
                 frame.marquee = {};
@@ -791,7 +881,13 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
                 resume_hover();
         }
         return 0;
+    case WM_CANCELMODE:
+        if (arranging)
+            cancel_arrangement();
+        break;
     case WM_CAPTURECHANGED:
+        if (arranging)
+            cancel_arrangement();
         if (pressed && moving)
             save_position();
         if (marquee) {
@@ -820,7 +916,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     case WM_TIMER:
         if (wparam == 3) {
-            if (!busy && !edit && !target.active()) {
+            if (!busy && !pressed && !edit && !target.active()) {
                 KillTimer(window, 3);
                 sync(false);
             }
@@ -917,7 +1013,7 @@ void App::reload() {
         desktop_size = studio::desktop_icon_size();
     // OLE, Shell menus and file operations dispatch nested window messages.
     if (std::any_of(widgets.begin(), widgets.end(),
-                    [](const auto& w) { return w->busy || w->target.active() || w->edit; })) {
+                    [](const auto& w) { return w->busy || w->pressed || w->target.active() || w->edit; })) {
         SetTimer(control, 4, 150, nullptr);
         return;
     }
@@ -1161,6 +1257,82 @@ int test_runtime(HINSTANCE instance) {
         return 62;
     widget.space.items.resize(1);
     widget.selection.reset(widget.frame);
+    // Reproduce the recording: dragging a shortcut left stays local.
+    widget.space.items = {{L"Game", L"C:\\Sample\\Game.url", -1}};
+    app.spaces[0].items = widget.space.items;
+    widget.render();
+    const auto left = MAKELPARAM(widget.frame.side * 3 / 10, widget.frame.side / 2);
+    SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, center);
+    SendMessageW(widget.window, WM_MOUSEMOVE, MK_LBUTTON, left);
+    if (!widget.pressed || widget.moving || widget.marquee)
+        return 71;
+    SendMessageW(widget.window, WM_LBUTTONUP, 0, left);
+    const POINT moved{GET_X_LPARAM(left), GET_Y_LPARAM(left)};
+    if (studio::item_at(widget.space, widget.frame, moved) != 0 ||
+        studio::item_at(widget.space, widget.frame, {widget.frame.side / 2, widget.frame.side / 2}) != -1 ||
+        widget.space.items != app.spaces[0].items || widget.space.items.size() != 1 ||
+        widget.space.items.front().path != L"C:\\Sample\\Game.url" || widget.activations != 2)
+        return 72;
+    const auto arranged = widget.space.items;
+    SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, left);
+    SendMessageW(widget.window, WM_MOUSEMOVE, MK_LBUTTON, center);
+    SendMessageW(widget.window, WM_KEYDOWN, VK_ESCAPE, 0);
+    SendMessageW(widget.window, WM_LBUTTONUP, 0, center);
+    if (widget.space.items != arranged || widget.pressed)
+        return 73;
+    SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, left);
+    SendMessageW(widget.window, WM_MOUSEMOVE, MK_LBUTTON, center);
+    SendMessageW(widget.window, WM_CANCELMODE, 0, 0);
+    if (widget.space.items != arranged || widget.pressed || widget.arranging)
+        return 79;
+    // A native drag that exits and re-enters must bypass the folder even on DragEnter.
+    bool routed_to_shell = false;
+    if (!widget.target.attach(
+            widget.window,
+            [&]() -> studio::Space* {
+                routed_to_shell = true;
+                return nullptr;
+            },
+            [] {}))
+        return 74;
+    wchar_t exe[MAX_PATH]{};
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH))
+        return 75;
+    auto object = studio::shell::data_object({exe});
+    if (!object)
+        return 76;
+    POINT screen = moved;
+    ClientToScreen(widget.window, &screen);
+    DWORD effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+    auto returned = widget.target.run_drag([&](IDropTarget& source) {
+        const POINTL p{screen.x, screen.y};
+        source.DragEnter(object.Get(), MK_LBUTTON, p, &effect);
+        source.DragLeave();
+        source.DragEnter(object.Get(), MK_LBUTTON, p, &effect);
+        source.Drop(object.Get(), 0, p, &effect);
+    });
+    widget.target.detach();
+    if (routed_to_shell || effect != DROPEFFECT_NONE || !returned || returned->x != moved.x ||
+        returned->y != moved.y)
+        return 77;
+
+    widget.space.items.clear();
+    for (int i = 0; i < 7; ++i)
+        widget.space.items.push_back(
+            {std::to_wstring(i), L"C:\\Sample\\" + std::to_wstring(i) + L".lnk", -1});
+    app.spaces[0].items = widget.space.items;
+    widget.render();
+    auto cell = [&](int i) {
+        const auto v = studio::water::slot(widget.frame, 7, i);
+        return MAKELPARAM(std::lround(widget.frame.position(v.x)), std::lround(widget.frame.position(v.y)));
+    };
+    const auto from = cell(0), to = cell(1);
+    SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, from);
+    SendMessageW(widget.window, WM_MOUSEMOVE, MK_LBUTTON, to);
+    SendMessageW(widget.window, WM_LBUTTONUP, 0, to);
+    if (widget.space.items[1].name != L"0" || widget.space.items[0].name != L"1" ||
+        !widget.frame.selected[1] || widget.space.items != app.spaces[0].items)
+        return 78;
     studio::Selection selection;
     studio::Frame sample{800, 1.f};
     selection.select(sample, 1);

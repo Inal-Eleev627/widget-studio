@@ -122,6 +122,15 @@ int main() {
     check(studio::save_spaces(legacy, config) &&
               studio::space_folder(studio::load_spaces(config)[0], config) == folder,
           "rename keeps directory");
+    migrated.items.back().placement = {173, 382, false};
+    const auto bytes = std::filesystem::file_size(url);
+    const auto modified = std::filesystem::last_write_time(url);
+    check(studio::save_spaces(legacy, config) && studio::load_spaces(config)[0].items == migrated.items,
+          "manual shortcut location survives folder discovery");
+    check(std::filesystem::file_size(url) == bytes && std::filesystem::last_write_time(url) == modified &&
+              std::distance(std::filesystem::directory_iterator(folder),
+                            std::filesystem::directory_iterator{}) == 1,
+          "local placement never copies or writes the shortcut");
     auto copy = migrated;
     copy.id = studio::new_space_id();
     check(studio::space_folder(copy, config) != folder, "independent directories");
@@ -141,6 +150,10 @@ int main() {
           "discover overflow beyond first 36");
     check(studio::save_spaces(legacy, config) && studio::load_spaces(config)[0].items.size() == 62,
           "restore all folder rows and external references");
+    std::swap(migrated.items[3], migrated.items[55]);
+    migrated.items[3].placement.ordered = migrated.items[55].placement.ordered = true;
+    check(studio::save_spaces(legacy, config) && studio::load_spaces(config)[0].items == migrated.items,
+          "swapped shortcuts survive a restart in a scrollable folder");
     space.name = L"invalid\nname";
     check(!studio::save_spaces({space}, config), "reject multiline values");
     WNDCLASSW runtimeClass{};
