@@ -1,11 +1,14 @@
-Widget Studio 0.4.1  /  Windows x64
+Widget Studio 0.4.2  /  Windows x64
 
 Getting started
 
-1. Close any previous editor and use Exit widgets in its system tray menu.
-2. Extract the entire archive and run WidgetStudio.exe. Choose EN next to Help
-   at the bottom left. Language changes take effect immediately and persist
-   without applying draft widgets. F1 opens Help.
+1. Extract the entire archive into a new folder and run WidgetStudio.exe there.
+   The editor and any running widgets switch to the new version automatically.
+   For pending changes, choose Yes to apply, No to discard or Cancel to stay
+   on the previous version.
+2. Launching the same version again brings the existing editor to the front.
+   Choose EN next to Help at the bottom left. Language changes take effect
+   immediately and persist without applying draft widgets. F1 opens Help.
 3. Add a space or right-click one to rename (F2), duplicate (Ctrl+D) or remove
    (Delete). Duplicates reference the original files. Removing a widget keeps
    its folder and files on disk.

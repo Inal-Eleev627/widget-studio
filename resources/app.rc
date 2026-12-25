@@ -1,2 +1,26 @@
 #include "resource.h"
+#include <winver.h>
 IDI_WIDGET_STUDIO ICON "app.ico"
+
+1 VERSIONINFO
+FILEVERSION STUDIO_MAJOR,STUDIO_MINOR,STUDIO_PATCH,0
+PRODUCTVERSION STUDIO_MAJOR,STUDIO_MINOR,STUDIO_PATCH,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Widget Studio"
+            VALUE "FileVersion", STUDIO_VERSION
+            VALUE "OriginalFilename", STUDIO_FILENAME
+            VALUE "ProductName", "Widget Studio"
+            VALUE "ProductVersion", STUDIO_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

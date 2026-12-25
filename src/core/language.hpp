@@ -102,6 +102,12 @@ inline constexpr Text test_status{L"Тест: изменения провере�
 inline constexpr Text save_error{L"Не удалось сохранить настройки", L"Could not save settings"};
 inline constexpr Text saved{L"Сохранено. Виджеты обновлены", L"Saved. Widgets updated"};
 inline constexpr Text startup_error{L"Не удалось запустить виджеты", L"Could not start widgets"};
+inline constexpr Text package_error{
+    L"Распакуйте архив целиком в новую папку. Проверьте, что WidgetStudio.exe и WidgetRuntime.exe одной версии.",
+    L"Extract the complete archive to a new folder. Check that WidgetStudio.exe and WidgetRuntime.exe have the same version."};
+inline constexpr Text upgrade_error{
+    L"Не удалось переключить версию Widget Studio. Завершите действия в предыдущей версии и повторите запуск.",
+    L"Could not switch Widget Studio versions. Finish any work in the previous version and try again."};
 inline constexpr Text space_limit{L"Максимум 16 пространств", L"Limit of 16 spaces"};
 inline constexpr Text remove_prompt{L"Удалить пространство из студии? Файлы останутся на диске.",
                                     L"Remove this space from Studio? Your files will remain on disk."};

@@ -1,4 +1,5 @@
 #include "core/spaces.hpp"
+#include "startup.hpp"
 #include "platform/app_icon.hpp"
 #include "resize_cache.hpp"
 #include "numeric_value.hpp"
@@ -1761,11 +1762,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
         studio::ui::use_language(studio::ui::load_language(studio::ui::language_path()));
     if (snapshot && std::wstring(argv[argc - 1]) == L"en")
         studio::ui::use_language(true);
-    if (!test && !snapshot && FindWindowW(studio::studio_class, nullptr)) {
-        studio::launch_peer(false);
-        LocalFree(argv);
-        GdiplusShutdown(token);
-        return 0;
+    studio::EditorStartup startup;
+    if (!test && !snapshot) {
+        const auto action = startup.begin();
+        if (action == studio::Startup::RuntimeFailed)
+            MessageBoxW(nullptr, studio::ui::startup_error(), L"Widget Studio", MB_OK | MB_ICONERROR);
+        else if (action != studio::Startup::Open) {
+            startup.ready();
+            if (action != studio::Startup::Handled) {
+                const auto text = action == studio::Startup::InvalidPackage ? studio::ui::package_error()
+                                                                            : studio::ui::upgrade_error();
+                MessageBoxW(nullptr, text, L"Widget Studio", MB_OK | MB_ICONERROR);
+                result = 6;
+            }
+            LocalFree(argv);
+            GdiplusShutdown(token);
+            return result;
+        }
     }
     {
         Editor editor(test || snapshot ? studio::defaults() : studio::load_spaces());
@@ -1797,7 +1810,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
             wc.lpfnWndProc = procedure;
             wc.hInstance = instance;
             wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-            wc.lpszClassName = studio::studio_class;
+            wc.lpszClassName = test ? L"WidgetStudio.Editor.Test" : studio::studio_class;
             wc.style = CS_DBLCLKS;
             if (!studio::set_app_icons(wc, instance) || !RegisterClassExW(&wc))
                 result = 3;
@@ -1806,7 +1819,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
                 SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
                 const int width = std::min<int>(base_width, area.right - area.left);
                 const int height = std::min<int>(base_height, area.bottom - area.top);
-                HWND window = CreateWindowExW(WS_EX_APPWINDOW, studio::studio_class, L"Widget Studio",
+                HWND window = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"Widget Studio",
                                               WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
                                               (area.left + area.right - width) / 2,
                                               (area.top + area.bottom - height) / 2, width, height, nullptr,
@@ -1820,6 +1833,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
                                  : 5;
                     DestroyWindow(window);
                 } else {
+                    startup.ready();
                     editor.watch_current();
                     ShowWindow(window, show);
                     UpdateWindow(window);

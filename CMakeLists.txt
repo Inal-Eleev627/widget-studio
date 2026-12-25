@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(WidgetStudio VERSION 0.4.1 LANGUAGES CXX)
+project(WidgetStudio VERSION 0.4.2 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
     set_property(GLOBAL PROPERTY USE_FOLDERS ON)
@@ -30,8 +30,12 @@ studio_target(studio_drop)
 
 if(WIN32)
     enable_language(RC)
-    function(studio_app_icon target)
+    function(studio_app_resources target filename)
         set(icon_root "${PROJECT_SOURCE_DIR}/resources")
+        target_compile_definitions(${target} PRIVATE
+            STUDIO_MAJOR=${PROJECT_VERSION_MAJOR} STUDIO_MINOR=${PROJECT_VERSION_MINOR}
+            STUDIO_PATCH=${PROJECT_VERSION_PATCH} STUDIO_VERSION="${PROJECT_VERSION}"
+            STUDIO_FILENAME="${filename}")
         target_sources(${target} PRIVATE "${icon_root}/app.rc" "${icon_root}/resource.h"
                        "${icon_root}/app.ico" "${PROJECT_SOURCE_DIR}/src/platform/app_icon.hpp")
         target_include_directories(${target} PRIVATE "${icon_root}")
@@ -68,7 +72,8 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
     set_property(TARGET studio_drop PROPERTY FOLDER "03 Widgets/Spaces")
     if(BUILD_TESTING)
         set_property(TARGET numeric_value_tests drop_motion_tests drop_layout_tests drop_render_tests spaces_tests
-                     shape_tests title_style_tests shell_ops_tests windows_graphics_smoke app_icon_tests PROPERTY FOLDER "04 Tests")
+                     shape_tests title_style_tests shell_ops_tests windows_graphics_smoke app_icon_tests
+                     startup_tests startup_runtime PROPERTY FOLDER "04 Tests")
         foreach(mode Continuous Experimental Nightly NightlyMemoryCheck)
             if(TARGET ${mode})
                 set_property(TARGET ${mode} PROPERTY FOLDER "90 Build/CTest")
