@@ -23,6 +23,5 @@ CMakeUserPresets.json
 /.work/
 /captures/
 
-# Offline viewer generated from the saved JSON reports
-/benchmarks/results/index.html
-/benchmarks/results/*.tmp
+# Local benchmark reports and offline viewer
+/benchmarks/results/

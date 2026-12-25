@@ -2,7 +2,7 @@
 
 ## View reports
 
-From the repository root in PowerShell 7, open the charts for the [included JSON reports](results).
+Reports stay local. On a fresh checkout, [run the benchmarks](#run-benchmarks) first. Then open the charts from the repository root in PowerShell 7.
 
 ```powershell
 .\benchmarks\view.ps1 -Open
@@ -34,7 +34,7 @@ Use PowerShell in an interactive Windows x64 session with the [build tools](../R
 
 The default folder is `benchmarks/results/`. Each measured build has one UTF-8 file named `<version>-<full-commit>.json`. A successful rerun replaces that entire file, including any optional sections. For example, a standard run after a stress run clears the old stress data. Use all desired switches together. Uncommitted edits use the current HEAD key. The archived baseline uses its own revision. The script publishes only after all requested probes pass. The separate build files stay under `out/benchmarks/`.
 
-Schema version 1 records `version`, `commit`, `measuredAt` and the selected workloads. New reports use UTC. The two imported reports retain their original measurement date.
+Schema version 1 records `version`, `commit`, `measuredAt` and the selected workloads. New reports use UTC.
 
 | Section | Contents |
 | --- | --- |
@@ -69,7 +69,7 @@ The harness warms up each operation once. It reports the median and nearest-rank
 
 ## Results for 0.7.0
 
-Compared `17bc336` with 0.6.1 (`14ac4c7`) on 2026-12-25. The [saved reports](results) include all five UI pairs, both full runs, the stress run and the idle reports. Recompute the comparison without compiling either build.
+Compared `17bc336` with 0.6.1 (`14ac4c7`) on 2026-12-25. The tables below summarize five UI pairs, both full runs, the stress run and the idle reports. If you have the original JSON files locally, you can reproduce the comparison without rebuilding.
 
 ```powershell
 .\benchmarks\summarize.ps1 -Before 14ac4c7 -After 17bc336 | Format-Table -AutoSize
