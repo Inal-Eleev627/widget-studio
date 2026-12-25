@@ -1,4 +1,5 @@
 #include "desktop_folder.hpp"
+#include "desktop_grid.hpp"
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -51,6 +52,51 @@ int desktop_icon_size() {
     if (folder && SUCCEEDED(folder->GetViewModeAndIconSize(&mode, &size)) && size > 0)
         return size;
     return 48;
+}
+DesktopGrid desktop_grid(RECT work, UINT dpi) {
+    // Explorer gives the top left of the icon image, not the selection rectangle.
+    auto folder = desktop_view();
+    Microsoft::WRL::ComPtr<IShellView> view;
+    HWND window{};
+    POINT step{};
+    const bool live = folder && SUCCEEDED(folder.As(&view)) && SUCCEEDED(view->GetWindow(&window)) &&
+                      window && SUCCEEDED(folder->GetSpacing(&step)) && step.x > 0 && step.y > 0;
+    if (!live)
+        step = {GetSystemMetricsForDpi(SM_CXICONSPACING, dpi), GetSystemMetricsForDpi(SM_CYICONSPACING, dpi)};
+    FOLDERVIEWMODE mode{};
+    int size = 0;
+    if (!folder || FAILED(folder->GetViewModeAndIconSize(&mode, &size)) || size <= 0)
+        size = 48;
+    const int pixels = MulDiv(size, live ? GetDpiForWindow(window) : dpi, 96);
+    DesktopGrid grid{{work.left + step.x / 2, work.top + 2 + pixels}, step};
+    int count = 0;
+    if (!live || FAILED(folder->ItemCount(SVGIO_ALLVIEW, &count)))
+        return grid;
+    // A few samples reject isolated manually positioned icons. Never scan an entire large desktop.
+    std::array<POINT, 5> samples{};
+    int used = 0, best = 0;
+    for (int i = 0; i < std::min(count, 32) && used < static_cast<int>(samples.size()); ++i) {
+        PITEMID_CHILD item = nullptr;
+        if (FAILED(folder->Item(i, &item)) || !item)
+            continue;
+        POINT p{};
+        const auto hr = folder->GetItemPosition(item, &p);
+        CoTaskMemFree(item);
+        if (FAILED(hr) || !ClientToScreen(window, &p) || !PtInRect(&work, p))
+            continue;
+        int votes = 1;
+        for (int j = 0; j < used; ++j)
+            if ((p.x - samples[j].x) % step.x == 0 && (p.y - samples[j].y) % step.y == 0)
+                ++votes;
+        samples[used++] = p;
+        if (votes > best) {
+            grid.origin = {p.x + pixels / 2, p.y + pixels};
+            best = votes;
+        }
+        if (best >= 3)
+            break;
+    }
+    return grid;
 }
 void locate_desktop_icon(Space& space) {
     auto folder = desktop_view();
@@ -420,6 +466,8 @@ Spaces load_spaces(const std::filesystem::path& input, bool* loaded, const LoadO
             space.closed_title =
                 TitleStyle::decode(profile.read(group, L"closedTitle"), TitleStyle::closed());
             space.open_title = TitleStyle::decode(profile.read(group, L"openTitle"), TitleStyle{});
+            space.title_below = profile.read(group, L"titleBelow") == L"1";
+            space.snap_to_grid = profile.read(group, L"snapToGrid") == L"1";
             space.id = profile.read(group, L"id");
             if (space.id.empty())
                 space.id = L"legacy-" + std::to_wstring(i);
@@ -502,6 +550,8 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
             out.text(L"openShape", s.open_shape.encode());
             out.text(L"closedTitle", s.closed_title.encode());
             out.text(L"openTitle", s.open_title.encode());
+            out.number(L"titleBelow", s.title_below);
+            out.number(L"snapToGrid", s.snap_to_grid);
             out.number(L"expandedSize", s.expanded_size);
             out.number(L"iconMode", static_cast<int>(s.icon_mode));
             out.number(L"waterRGB", s.custom_rgb);

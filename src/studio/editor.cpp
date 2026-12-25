@@ -59,6 +59,7 @@ enum Action {
     TabTitle,
     ResetShape,
     IconMenu,
+    SnapGrid,
     Ripple,
     Size,
     OpenSize,
@@ -223,6 +224,9 @@ struct Model {
             if (entry == saved.end())
                 continue;
             const auto* found = entry->second;
+            if (spaces[i].snap_to_grid == originals[i].snap_to_grid)
+                spaces[i].snap_to_grid = found->snap_to_grid;
+            originals[i].snap_to_grid = found->snap_to_grid;
             spaces[i].sort_by = originals[i].sort_by = found->sort_by;
             spaces[i].descending = originals[i].descending = found->descending;
             spaces[i].restore_path = originals[i].restore_path = found->restore_path;
@@ -293,7 +297,7 @@ struct Editor {
         if (image->GetLastStatus() == Ok)
             landscape = std::move(image);
     }
-    static RectF numeric_rect(NumericField field) {
+    RectF numeric_rect(NumericField field) const {
         switch (field) {
         case NumericField::ClosedDiameter:
             return {1510, 328, 136, 31};
@@ -308,9 +312,9 @@ struct Editor {
         case NumericField::TitleSize:
             return {1545, 503, 102, 27};
         case NumericField::TitleX:
-            return {1545, 577, 102, 27};
+            return {1545, studio::TitlePanel::horizontal_y(edit_open), 102, 27};
         case NumericField::TitleY:
-            return {1545, 651, 102, 27};
+            return {1545, studio::TitlePanel::vertical_y(edit_open), 102, 27};
         default:
             return {};
         }
@@ -324,6 +328,9 @@ struct Editor {
             const int tab = field <= NumericField::Blur       ? 0
                             : field == NumericField::Duration ? TabMotion - TabView
                                                               : TabTitle - TabView;
+            if (!edit_open && model.spaces[model.selected].title_below &&
+                (field == NumericField::TitleX || field == NumericField::TitleY))
+                continue;
             if (model.tab == tab && numeric_rect(field).Contains(x, y))
                 return field;
         }
@@ -528,7 +535,8 @@ struct Editor {
         return edit_open ? model.current().open_title : model.current().closed_title;
     }
     bool place_caption(POINT client) {
-        if (simulating || preview.needs_frame() || !caption().visible)
+        if (simulating || preview.needs_frame() || !caption().visible ||
+            (!edit_open && model.current().title_below))
             return false;
         const auto frame = preview_frame();
         const POINT local{client.x - static_cast<int>(782 * sx - frame.side * .5f),
@@ -570,12 +578,14 @@ struct Editor {
         const float fit = std::min(774 * sy, 862 * sx);
         const auto& s = model.spaces.at(model.selected);
         const auto monitor = studio::Diameters::for_space(s);
-        const int c = monitor.pixels(s.size), o = monitor.pixels(s.expanded_size);
-        const float factor = fit / std::max({c, o, 410});
+        const int o = monitor.pixels(s.expanded_size);
+        const auto surface = studio::surface_size(s, monitor.pixels(s.size), o, monitor.dpi / 96.f,
+                                                  monitor.limit());
+        const float factor = fit / std::max(surface.side - 2, 410);
 
         f.side = std::max(1, static_cast<int>(fit));
         f.progress = static_cast<float>(preview.progress());
-        studio::set_diameters(f, c * factor, o * factor, &s);
+        studio::set_diameters(f, surface.closed * factor, o * factor, &s, monitor.dpi * factor / 96.f);
         f.grid = preview_grid;
         studio::configure_icons(f, s, o * factor, monitor.dpi * factor / 96.f, desktop_size);
         preview_grid = f.grid;
@@ -828,6 +838,12 @@ struct Editor {
             text(g, studio::ui::idle(), {1270, 451, 377, 35}, 17, muted);
             text(g, studio::ui::drag_top(), {1270, 509, 377, 33}, 18, ink);
             text(g, studio::ui::drag_bottom(), {1270, 543, 377, 33}, 18, ink);
+            text(g, studio::ui::snap_grid(), {1270, 609, 312, 44}, 20, ink);
+            shape(g, {1587, 615, 60, 32}, s.snap_to_grid ? blue : color(0x515866), 16);
+            SolidBrush knob(ink);
+            g.FillEllipse(&knob, s.snap_to_grid ? 1622.f : 1592.f, 621.f, 20.f, 20.f);
+            hit({1270, 606, 380, 50}, SnapGrid);
+            text(g, studio::ui::grid_hint(), {1270, 657, 377, 33}, 17, muted);
         } else {
             button(g, {1270, 196, 182, 50}, studio::ui::rest(), Closed, !edit_open);
             button(g, {1465, 196, 182, 50}, studio::ui::expanded(), Expanded, edit_open);
@@ -840,7 +856,7 @@ struct Editor {
                 text(g, studio::ui::auto_close(), {1270, 710, 377, 30}, 17, muted);
                 button(g, {1270, 756, 377, 49}, studio::ui::restore_drop(), ResetShape);
             } else
-                title_panel.paint(g, caption());
+                title_panel.paint(g, caption(), edit_open ? nullptr : &s.title_below);
         }
         if (!status.empty())
             text(g, status, {1270, 825, 377, 20}, 13, muted);
@@ -1196,6 +1212,10 @@ struct Editor {
                     edit_open = id == Expanded;
                 transition(id == Expanded);
                 break;
+            case SnapGrid:
+                model.current().snap_to_grid = !model.current().snap_to_grid;
+                model.dirty = true;
+                break;
             case Ripple:
                 model.current().ripple = !model.current().ripple;
                 model.dirty = true;
@@ -1398,7 +1418,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         }
         if (!e->model.spaces.empty() && e->model.tab == TabTitle - TabView) {
             if (x >= 1260 && y >= 261 && y <= 803) {
-                if (e->title_panel.click(window, x, y, e->caption())) {
+                if (e->title_panel.click(window, x, y, e->caption(),
+                                         e->edit_open ? nullptr : &e->model.current().title_below)) {
                     e->model.dirty = true;
                     e->invalidate();
                 }
@@ -1551,7 +1572,7 @@ bool numeric_tests(Editor& e) {
         e.model.tab = field <= NumericField::Blur       ? 0
                       : field == NumericField::Duration ? TabMotion - TabView
                                                         : TabTitle - TabView;
-        const auto rect = Editor::numeric_rect(field);
+        const auto rect = e.numeric_rect(field);
         if (e.numeric_at(rect.X + rect.Width / 2, rect.Y + rect.Height / 2) != field)
             return false;
         SendMessageW(e.window, WM_LBUTTONDOWN, MK_LBUTTON,
@@ -1819,12 +1840,32 @@ bool tests(Editor& e) {
         return false;
     if (!e.title_panel.click(e.window, 1605, 280, e.caption()) || e.caption().visible)
         return false;
+    auto& below = e.model.current().title_below;
+    const auto internal_x = e.caption().x;
+    if (!e.title_panel.click(e.window, 1605, 594, e.caption(), &below) || !below ||
+        !e.caption().visible || e.numeric_at(1600, 633) != NumericField::None ||
+        e.preview_frame().caption.bottom <= 0 || e.place_caption({0, 0}))
+        return false;
+    if (!e.title_panel.click(e.window, 1605, 594, e.caption(), &below) || below ||
+        e.caption().x != internal_x)
+        return false;
+    e.caption().visible = false;
     e.action(Expanded);
     if (!e.caption().visible || e.caption().x != 50)
         return false;
     e.action(TabShape);
     Bitmap presetImage(1672, 941);
     Graphics presetGraphics(&presetImage);
+    e.action(TabMotion);
+    e.hits.clear();
+    e.paint(presetGraphics, 1672, 941);
+    if (e.action_at(1605, 633) != SnapGrid)
+        return false;
+    e.action(SnapGrid);
+    if (!e.model.current().snap_to_grid || e.model.originals[e.model.selected].snap_to_grid)
+        return false;
+    e.action(SnapGrid);
+    e.action(TabShape);
     e.hits.clear();
     e.paint(presetGraphics, 1672, 941);
     for (size_t i = 0; i < studio::shape_presets.size(); ++i) {
@@ -1879,10 +1920,12 @@ bool tests(Editor& e) {
     studio::Spaces latest = e.model.spaces;
     latest[0].x = 433;
     latest[0].y = 244;
+    latest[0].snap_to_grid = true;
     latest[0].items = {{L"Заметка", L"C:\\notes.txt", -1}};
     e.model.rename(L"Renamed before reload");
     e.model.spaces[0].tint = 4;
-    if (!e.model.preserve_positions(latest) || e.model.spaces[0].x != 433 || e.model.spaces[0].tint != 4 ||
+    if (!e.model.preserve_positions(latest) || !e.model.spaces[0].snap_to_grid ||
+        e.model.spaces[0].x != 433 || e.model.spaces[0].tint != 4 ||
         e.model.spaces[0].items.size() != 1 || e.model.spaces[0].items.front().name != L"Заметка")
         return false;
     const auto before_remove = e.model.spaces.size();
@@ -2058,7 +2101,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
                 editor.model.tab = TabMotion - TabView;
             if (argc > 3 && std::wstring(argv[3]) == L"shape")
                 editor.model.tab = TabShape - TabView;
-            if (argc > 3 && std::wstring(argv[3]) == L"title") {
+            if (argc > 3 && (std::wstring(argv[3]) == L"title" || std::wstring(argv[3]) == L"caption")) {
+                if (std::wstring(argv[3]) == L"caption") {
+                    auto& sample = editor.model.current();
+                    sample.closed_title.visible = sample.title_below = true;
+                    sample.closed_shape = studio::make_shape_preset(studio::ShapePreset::Square);
+                }
                 editor.model.tab = TabTitle - TabView;
                 editor.model.expanded = editor.edit_open = false;
                 editor.preview.set_expanded(false);

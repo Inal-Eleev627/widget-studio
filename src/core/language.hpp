@@ -43,6 +43,10 @@ inline constexpr Text paste{L"Вставить\tCtrl+V", L"Paste\tCtrl+V"};
 inline constexpr Text paste_link{L"Вставить ярлык\tCtrl+Shift+V", L"Paste shortcut\tCtrl+Shift+V"};
 inline constexpr Text create_folder{L"Создать папку\tCtrl+Shift+N", L"New folder\tCtrl+Shift+N"};
 inline constexpr Text refresh{L"Обновить\tF5", L"Refresh\tF5"};
+inline constexpr Text snap_grid{L"Привязать к сетке значков", L"Snap to desktop icon grid"};
+inline constexpr Text grid_hint{L"По нижнему краю свёрнутой формы", L"Align the base of the collapsed shape"};
+inline constexpr Text below_title{L"Название под фигурой", L"Title below shape"};
+inline constexpr Text below_hint{L"По центру под нижним краем", L"Centered under the base"};
 inline constexpr Text open_studio{L"Открыть студию", L"Open Studio"};
 inline constexpr Text quit{L"Закрыть виджеты", L"Exit widgets"};
 inline constexpr Text tray_tip{L"Widget Studio — пространства рабочего стола",

@@ -223,6 +223,7 @@ struct Renderer::Impl {
         int width = 0, height = 0;
         LONG left = 0, top = 0;
         float spread = -1.f;
+        RECT caption{};
     };
     ComPtr<IDCompositionDevice> compositor;
     std::unordered_map<HWND, Layer> layers;
@@ -462,6 +463,7 @@ struct Renderer::Impl {
         DWRITE_TEXT_METRICS metrics{};
     } captions_cache[2];
 
+    RECT caption_bounds{};
     void draw_title(const Space& s, const Frame& f, bool expanded, float opacity) {
         const auto& style = expanded ? s.open_title : s.closed_title;
         if (!style.visible || opacity <= 0 || s.name.empty())
@@ -493,7 +495,18 @@ struct Renderer::Impl {
         const float r = reference_radius(f);
         const float w = std::max(1.f, entry.metrics.width), h = entry.metrics.height;
         float scale, x, y;
-        if (expanded && f.grid.plan && !f.grid.plan->title.empty()) {
+        if (!expanded && s.title_below) {
+            const auto& box = f.caption;
+            if (IsRectEmpty(&box))
+                return;
+            scale = std::min({f.caption_em / style.size, (box.right - box.left) / (w + .4f * style.size),
+                              (box.bottom - box.top) / (h + .1f * style.size)});
+            x = (box.left + box.right - w * scale) * .5f;
+            y = static_cast<float>(box.top);
+            const auto pad = std::lround(.2f * style.size * scale) + 1;
+            caption_bounds = {std::max(box.left, std::lround(x) - pad), box.top,
+                              std::min(box.right, std::lround(x + w * scale) + pad), box.bottom};
+        } else if (expanded && f.grid.plan && !f.grid.plan->title.empty()) {
             const auto& bounds = f.grid.plan->title;
             scale = (bounds.bottom - bounds.top) * f.content_zoom * side / (800.f * h);
             x = f.position(bounds.left);
@@ -539,6 +552,7 @@ struct Renderer::Impl {
         canvas->DrawTextLayout({0, 0}, entry.layout.Get(), brush.Get());
     }
     void content(const Space& s, const Frame& f) {
+        caption_bounds = {};
         const float u = f.progress;
         const int count = static_cast<int>(s.items.size());
         if (f.notify) {
@@ -800,6 +814,7 @@ struct Renderer::Impl {
             bounds.top = std::max(0L, bounds.top);
             bounds.right = std::min(static_cast<LONG>(side), bounds.right);
             bounds.bottom = std::min(static_cast<LONG>(side), bounds.bottom);
+            UnionRect(&bounds, &bounds, &caption_bounds);
         }
         const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
         if (layer.width != width || layer.height != height) {
@@ -836,7 +851,7 @@ struct Renderer::Impl {
 
         // Transparent corners must pass input through to Explorer, even across processes.
         const float spread = water::spread(f.progress);
-        if (layer.spread == spread)
+        if (layer.spread == spread && EqualRect(&layer.caption, &caption_bounds))
             return;
         POINT outline[128]{};
         for (int i = 0; i < 128; ++i) {
@@ -846,12 +861,23 @@ struct Renderer::Impl {
                           std::lround(side * .5f + rays[i].y * r)};
         }
         HRGN region = CreatePolygonRgn(outline, 128, WINDING);
+        if (region && !IsRectEmpty(&caption_bounds)) {
+            const auto text_region = CreateRectRgnIndirect(&caption_bounds);
+            const bool ok = text_region && CombineRgn(region, region, text_region, RGN_OR) != ERROR;
+            if (text_region)
+                DeleteObject(text_region);
+            if (!ok) {
+                DeleteObject(region);
+                throw E_FAIL;
+            }
+        }
         if (!region || !SetWindowRgn(window, region, TRUE)) {
             if (region)
                 DeleteObject(region);
             throw E_FAIL;
         }
         layer.spread = spread;
+        layer.caption = caption_bounds;
     }
     HBITMAP draw(const Space& s, const Frame& f) {
         paint(s, f);

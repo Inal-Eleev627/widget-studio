@@ -138,6 +138,20 @@ int wmain(int argc, wchar_t** argv) {
     real.closed_title.x = 74;
     if (sample() == visible)
         return 13;
+    real.title_below = true;
+    studio::set_diameters(open, 144, 392, &real);
+    const auto below = sample();
+    int ink = 0;
+    for (int y = open.caption.top; y < open.caption.bottom; ++y)
+        for (int x = open.caption.left; x < open.caption.right; ++x) {
+            const auto offset = (y * 420 + x) * 4;
+            if (below.at(offset + 1) > 100 && below.at(offset + 3) > 100)
+                ++ink;
+        }
+    if (ink < 10 || open.caption.top <= studio::bottom_point(open).y)
+        return 61;
+    real.title_below = false;
+    open = {420, 0.f};
     real.closed_title.visible = false;
     if (sample() != hidden)
         return 14;

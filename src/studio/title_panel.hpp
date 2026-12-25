@@ -15,7 +15,10 @@ namespace studio {
 // Coordinates use the editor's existing 1672 by 941 logical canvas.
 class TitlePanel {
   public:
-    void paint(Gdiplus::Graphics& g, const TitleStyle& style) {
+    static constexpr float horizontal_y(bool expanded) { return expanded ? 577.f : 623.f; }
+    static constexpr float vertical_y(bool expanded) { return horizontal_y(expanded) + 74; }
+
+    void paint(Gdiplus::Graphics& g, const TitleStyle& style, const bool* below) {
         const auto state = g.Save();
         g.SetClip(bounds(), Gdiplus::CombineModeIntersect);
         label(g, studio::ui::show_title(), {1270, 267, 300, 34}, 20);
@@ -35,18 +38,35 @@ class TitlePanel {
         slider(g, 503, studio::ui::size(), std::to_wstring(style.size),
                static_cast<float>(style.size - TitleStyle::min_size) /
                    (TitleStyle::max_size - TitleStyle::min_size));
-        slider(g, 577, studio::ui::horizontal(), std::to_wstring(style.x) + L"%", style.x / 100.f);
-        slider(g, 651, studio::ui::vertical(), std::to_wstring(style.y) + L"%", style.y / 100.f);
-        label(g, studio::ui::title_drag(), {1270, 735, 377, 25}, 16, muted());
-        label(g, studio::ui::title_position(), {1270, 761, 377, 25}, 16, muted());
+        if (!below || !*below) {
+            slider(g, horizontal_y(!below), studio::ui::horizontal(), std::to_wstring(style.x) + L"%",
+                   style.x / 100.f);
+            slider(g, vertical_y(!below), studio::ui::vertical(), std::to_wstring(style.y) + L"%",
+                   style.y / 100.f);
+        }
+        if (below) {
+            label(g, studio::ui::below_title(), {1270, 577, 300, 34}, 20);
+            toggle(g, {1591, 579, 55, 30}, *below);
+            label(g, *below ? studio::ui::below_hint() : studio::ui::title_drag(),
+                  {1270, *below ? 619.f : 767.f, 377, 25}, 16, muted());
+        } else {
+            label(g, studio::ui::title_drag(), {1270, 735, 377, 25}, 16, muted());
+            label(g, studio::ui::title_position(), {1270, 761, 377, 25}, 16, muted());
+        }
         g.Restore(state);
     }
 
-    bool click(HWND window, float x, float y, TitleStyle& style) {
+    bool click(HWND window, float x, float y, TitleStyle& style, bool* below = nullptr) {
         end();
         if (!bounds().Contains(x, y))
             return false;
         const auto before = style;
+        if (below && Gdiplus::RectF(1270, 573, 377, 42).Contains(x, y)) {
+            *below = !*below;
+            if (*below)
+                style.visible = true;
+            return true;
+        }
         if (Gdiplus::RectF(1270, 267, 377, 34).Contains(x, y))
             style.visible = !style.visible;
         else if (font_rect().Contains(x, y))
@@ -64,9 +84,11 @@ class TitlePanel {
         else {
             if (slider_rect(503).Contains(x, y))
                 drag_ = Drag::Size;
-            else if (slider_rect(577).Contains(x, y))
+            else if (below && *below)
+                return false;
+            else if (slider_rect(horizontal_y(!below)).Contains(x, y))
                 drag_ = Drag::X;
-            else if (slider_rect(651).Contains(x, y))
+            else if (slider_rect(vertical_y(!below)).Contains(x, y))
                 drag_ = Drag::Y;
             return move(x, y, style);
         }

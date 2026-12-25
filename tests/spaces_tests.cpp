@@ -125,6 +125,8 @@ int main() {
     spaces[0].icon_mode = studio::IconMode::Large;
     spaces[0].size = 365;
     spaces[0].closed_title.visible = true;
+    check(!spaces[0].title_below && !spaces[0].snap_to_grid, "preserve free placement by default");
+    spaces[0].title_below = spaces[0].snap_to_grid = true;
     spaces[0].closed_title.x = 64;
     spaces[0].open_title.visible = false;
     spaces[0].open_title.font = L"Arial";
@@ -137,6 +139,8 @@ int main() {
     spaces[0].visible = false;
     check(studio::save_spaces(spaces, config), "save");
     auto restored = studio::load_spaces(config);
+    check(restored[0].title_below && restored[0].snap_to_grid && !restored[1].snap_to_grid,
+          "desktop options persist per space");
     check(restored.front().icon_mode == studio::IconMode::Large, "icon sizing round trip");
     check(restored.front().custom_rgb == 0x38A751, "custom water color round trip");
     check(restored[0].open_shape == spaces[0].open_shape &&

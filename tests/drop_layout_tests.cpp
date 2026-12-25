@@ -83,6 +83,40 @@ static void check_contour(studio::Space& space) {
 }
 int main() {
     using namespace studio;
+    {
+        Space s;
+        s.closed_shape = make_shape_preset(ShapePreset::Square);
+        Frame f{400};
+        set_diameters(f, 156, 390, &s);
+        auto base = bottom_point(f);
+        expect(base.x == 200 && base.y == 255, "midpoint of the flat square base");
+        const DesktopGrid grid{{-943, 74}, {115, 151}};
+        const RECT work{-1000, 0, 0, 710};
+        const auto p = snap_center(f, work, {-840, 172}, grid);
+        expect(p.x == -828 && p.y == 170, "align the base to the nearest icon bottom");
+        s.closed_shape.radii.fill(.4f);
+        s.closed_shape.radii[19] = 1.f;
+        set_diameters(f, 156, 390, &s);
+        base = bottom_point(f);
+        const auto q = snap_center(f, work, {-865, 170}, grid);
+        expect(base.x > 230 && q.x + base.x - 200 == -828 && q.y + base.y - 200 == 225,
+               "off-center lowest point anchors an asymmetric contour");
+        s.closed_shape.radii[45] = 1.f;
+        set_diameters(f, 156, 390, &s);
+        expect(bottom_point(f).x == base.x, "two low tips do not anchor in empty space");
+        s.closed_title.visible = s.title_below = true;
+        s.closed_shape = make_shape_preset(ShapePreset::Circle);
+        set_diameters(f, 156, 390, &s, 1.5f);
+        const auto edge = snap_center(f, work, {-2, 710}, grid);
+        expect(f.caption.top > bottom_point(f).y && edge.y + f.caption.bottom - 200 <= work.bottom &&
+                   (edge.y + 78 - grid.origin.y) % grid.step.y == 0 && edge.x + 78 <= work.right,
+               "choose a fitting grid cell with space for the label");
+        s.closed_title.visible = false;
+        set_diameters(f, 156, 390, &s);
+        expect(IsRectEmpty(&f.caption), "hidden caption leaves no margin");
+        const auto tight = snap_center(f, {0, 0, 156, 156}, {3, 5}, grid);
+        expect(tight.x == 78 && tight.y == 78, "fit when a grid point would clip the shape");
+    }
     Space stash;
     stash.name = L"stash";
     stash.items.resize(85);

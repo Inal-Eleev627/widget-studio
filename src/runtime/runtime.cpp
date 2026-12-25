@@ -37,7 +37,7 @@ constexpr wchar_t widget_class[] = L"WidgetStudio.Runtime.Drop";
 constexpr wchar_t test_control_class[] = L"WidgetStudio.Runtime.TestControl";
 constexpr UINT menu_studio = 1, menu_exit = 2, menu_paste = 3, menu_folder = 4, menu_link = 5,
                menu_refresh = 6, menu_new = 7, menu_restore = 8, menu_migrate = 9, menu_order = 10,
-               menu_ascending = 15, menu_descending = 16;
+               menu_ascending = 15, menu_descending = 16, menu_grid = 17;
 struct App;
 struct Widget;
 LRESULT CALLBACK control_proc(HWND, UINT, WPARAM, LPARAM);
@@ -65,6 +65,7 @@ struct Widget {
     studio::Space space;
     size_t index;
     bool automatic;
+    POINT saved_center; // A fitted or snapped center can differ from the stored coordinates.
     bool matches(const studio::Space& value) const;
     HWND window = nullptr;
 
@@ -119,6 +120,7 @@ struct Widget {
     void pointer_move(POINT point, WPARAM keys);
     void context(POINT point);
     bool order(UINT command);
+    bool toggle_grid();
     void save_position();
 
     LRESULT message(UINT, WPARAM, LPARAM);
@@ -139,6 +141,15 @@ struct App {
     UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     bool tray = false;
     int desktop_size = 48;
+    std::vector<std::pair<RECT, studio::DesktopGrid>> grids;
+    studio::DesktopGrid grid_for(RECT work, UINT dpi) {
+        for (const auto& [area, grid] : grids)
+            if (EqualRect(&area, &work))
+                return grid;
+        const auto grid = studio::desktop_grid(work, dpi);
+        grids.emplace_back(work, grid);
+        return grid;
+    }
     unsigned writes = 0;
     explicit App(HINSTANCE value, bool testing) : instance(value), test(testing) {}
     ~App() {
@@ -160,11 +171,12 @@ struct App {
 };
 
 Widget::Widget(App& owner, studio::Space value, size_t position)
-    : app(owner), space(std::move(value)), index(position), automatic(space.x == -1 && space.y == -1) {}
+    : app(owner), space(std::move(value)), index(position), automatic(space.x == -1 && space.y == -1),
+      saved_center{space.x, space.y} {}
 bool Widget::matches(const studio::Space& value) const {
-    if (!automatic)
+    if (!automatic && !space.snap_to_grid && !space.title_below)
         return space == value;
-    if (value.x != -1 || value.y != -1)
+    if (value.x != saved_center.x || value.y != saved_center.y)
         return false;
     auto settings = static_cast<const studio::SpaceSettings&>(value);
     settings.x = space.x;
@@ -231,17 +243,23 @@ void Widget::place() {
     }
     const auto monitor = studio::Diameters::for_space(space);
     const int old_side = frame.side;
-    closed_px = monitor.pixels(space.size);
     open_px = monitor.pixels(space.expanded_size);
-    frame.side = std::max(closed_px, open_px) + 2;
     monitor_scale = monitor.dpi / 96.f;
+    const auto surface = studio::surface_size(space, monitor.pixels(space.size), open_px, monitor_scale,
+                                              monitor.limit());
+    closed_px = surface.closed;
+    frame.side = surface.side;
     work_area = monitor.work;
     rest_frame = studio::Frame{frame.side};
-    studio::set_diameters(rest_frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space);
+    studio::set_diameters(rest_frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space,
+                          monitor_scale);
     auto rest = studio::fit_center(rest_frame, work_area, {space.x, space.y});
+    if (space.snap_to_grid && !moving)
+        rest = studio::snap_center(rest_frame, work_area, rest, app.grid_for(work_area, monitor.dpi));
     space.x = rest.x;
     space.y = rest.y;
-    studio::set_diameters(frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space);
+    studio::set_diameters(frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space,
+                          monitor_scale);
     position_window(true);
     if (old_side > 0 && old_side != frame.side && moving)
         render();
@@ -264,7 +282,8 @@ void Widget::position_window(bool force) {
 void Widget::render() {
     frame.notify = window;
     frame.progress = static_cast<float>(motion.progress());
-    studio::set_diameters(frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space);
+    studio::set_diameters(frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space,
+                          monitor_scale);
     studio::configure_icons(frame, space, static_cast<float>(open_px), monitor_scale, app.desktop_size);
     position_window(false);
     frame.ripple = ripple;
@@ -519,14 +538,17 @@ bool App::persist(const Widget& widget, const std::function<void(studio::Space&)
 }
 void Widget::save_position() {
     moving = false;
+    if (space.snap_to_grid)
+        app.grids.clear();
     place();
     render();
     automatic = false;
     const int x = space.x, y = space.y;
-    app.persist(*this, [=](studio::Space& value) {
-        value.x = x;
-        value.y = y;
-    });
+    if (app.persist(*this, [=](studio::Space& value) {
+            value.x = x;
+            value.y = y;
+        }))
+        saved_center = {x, y};
 }
 studio::shell::Paths Widget::selected_paths() const {
     studio::shell::Paths paths;
@@ -797,6 +819,28 @@ bool Widget::order(UINT command) {
     render();
     return true;
 }
+bool Widget::toggle_grid() {
+    const auto before = POINT{space.x, space.y};
+    space.snap_to_grid = !space.snap_to_grid;
+    app.grids.clear();
+    place();
+    const bool saved = app.persist(*this, [&](studio::Space& current) {
+        current.snap_to_grid = space.snap_to_grid;
+        current.x = space.x;
+        current.y = space.y;
+    });
+    if (saved) {
+        saved_center = {space.x, space.y};
+        automatic = false;
+    } else {
+        space.snap_to_grid = !space.snap_to_grid;
+        space.x = before.x;
+        space.y = before.y;
+        place();
+    }
+    render();
+    return saved;
+}
 void Widget::context(POINT point) {
     if (app.test)
         return;
@@ -831,6 +875,7 @@ void Widget::context(POINT point) {
     AppendMenuW(sort, checked(!space.descending), menu_ascending, studio::ui::ascending());
     AppendMenuW(sort, checked(space.descending), menu_descending, studio::ui::descending());
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sort), studio::ui::sort_menu());
+    AppendMenuW(menu, checked(space.snap_to_grid), menu_grid, studio::ui::snap_grid());
     AppendMenuW(menu, MF_STRING, menu_refresh, studio::ui::refresh());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (!space.desktop_folder.empty())
@@ -842,6 +887,8 @@ void Widget::context(POINT point) {
     const auto command =
         TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, window, nullptr);
     DestroyMenu(menu);
+    if (command == menu_grid && !toggle_grid())
+        MessageBoxW(window, studio::ui::save_error(), studio::ui::snap_grid(), MB_ICONWARNING);
     if (command >= menu_order && command <= menu_descending && !order(command))
         MessageBoxW(window, studio::ui::save_error(), studio::ui::sort_menu(), MB_ICONWARNING);
     if (command == menu_restore || command == menu_migrate) {
@@ -1090,6 +1137,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         }
         return 0;
     case WM_DPICHANGED:
+        app.grids.clear();
         place();
         render();
         return 0;
@@ -1166,6 +1214,7 @@ void App::reload() {
     }
     KillTimer(control, 4);
     reloading = true;
+    grids.clear();
     const auto previous_size = desktop_size;
     const auto previous_count = space_count;
     studio::Spaces loaded;
@@ -1320,6 +1369,7 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
             return 0;
         }
         if (message == WM_SETTINGCHANGE || message == WM_DISPLAYCHANGE) {
+            app->grids.clear();
             app->renderer.reset_background();
             for (const auto& widget : app->widgets) {
                 if (message == WM_DISPLAYCHANGE)
@@ -1345,9 +1395,19 @@ int test_desktop(HINSTANCE instance) {
     if (!app.desktop)
         return 41;
     app.spaces = studio::defaults();
+    auto& aligned = app.spaces.front();
+    aligned.snap_to_grid = aligned.title_below = aligned.closed_title.visible = true;
+    aligned.x = 130;
+    aligned.y = 161;
+    aligned.size = 104;
+    aligned.expanded_size = 100;
     app.reload();
     if (app.widgets.size() != app.spaces.size())
         return 42;
+    const auto first_window = app.widgets.front()->window;
+    app.reload();
+    if (app.widgets.empty() || app.widgets.front()->window != first_window)
+        return 47;
     for (auto& widget : app.widgets) {
         RECT r{};
         if (IsWindowVisible(widget->window) || GetParent(widget->window) != app.desktop ||
@@ -1355,6 +1415,14 @@ int test_desktop(HINSTANCE instance) {
             r.top != widget->frame.backdrop.top)
             return 43;
         // Check real Explorer child window registration without creating a user folder.
+        if (widget->space.snap_to_grid) {
+            const auto grid = studio::desktop_grid(widget->work_area, GetDpiForWindow(widget->window));
+            const auto point = studio::bottom_point(widget->rest_frame);
+            if (grid.step.x <= 0 || grid.step.y <= 0 ||
+                (r.left + point.x - grid.origin.x) % grid.step.x ||
+                (r.top + point.y - grid.origin.y) % grid.step.y)
+                return 46;
+        }
         if (!widget->target.attach(widget->window, []() -> studio::Space* { return nullptr; }, [] {}))
             return 45;
         widget->enter({widget->frame.side / 2, widget->frame.side / 2});
@@ -1628,6 +1696,33 @@ int test_runtime(HINSTANCE instance) {
     widget.advance(2.);
     if (!EqualRect(&anchor, &widget.frame.backdrop) || widget.timer)
         return 28;
+    widget.space.title_below = widget.space.closed_title.visible = true;
+    widget.space.expanded_size = widget.space.size;
+    if (!widget.toggle_grid() || !app.spaces[0].snap_to_grid || app.spaces[0].tint != 4)
+        return 94;
+    const auto& box = widget.frame.caption;
+    HRGN clip = CreateRectRgn(0, 0, 0, 0);
+    const bool included = !IsRectEmpty(&box) && box.bottom <= widget.frame.side &&
+                          GetWindowRgn(widget.window, clip) != ERROR &&
+                          PtInRegion(clip, (box.left + box.right) / 2, box.top + 2);
+    DeleteObject(clip);
+    if (!included || studio::inside(widget.frame, {widget.frame.side / 2, box.top + 2}))
+        return 95;
+    const auto snapped = widget.frame.backdrop;
+    widget.enter({widget.frame.side / 2, widget.frame.side / 2});
+    widget.advance(2.);
+    if (!IsRectEmpty(&widget.frame.caption))
+        return 96;
+    widget.leave();
+    SendMessageW(widget.window, WM_TIMER, leave_timer, 0);
+    widget.advance(2.);
+    if (!EqualRect(&snapped, &widget.frame.backdrop))
+        return 97;
+    widget.space.x += 3;
+    widget.space.y += 3;
+    widget.save_position();
+    if (!EqualRect(&snapped, &widget.frame.backdrop) || !widget.toggle_grid() || app.spaces[0].snap_to_grid)
+        return 98;
     app.desktop = app.control;
     app.spaces.clear();
     app.spaces.resize(32);

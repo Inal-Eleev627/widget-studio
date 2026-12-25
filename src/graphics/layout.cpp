@@ -220,20 +220,50 @@ void configure_icons(Frame& f, const Space& space, float open_pixels, float pixe
         f.grid = {};
     water::resolve_positions(f, space);
 }
-void set_diameters(Frame& f, float closed, float opened, const Space* space) {
+namespace {
+struct CaptionMetrics {
+    float em;
+    int gap, height, width;
+};
+CaptionMetrics caption_metrics(const Space& space, float closed, float scale) {
+    // At the default size use a 9 pt desktop caption, independent of the water diameter.
+    const float em = space.closed_title.size * (12.f / 44.f) * scale;
+    return {em, std::max(1, static_cast<int>(std::lround(3 * scale))),
+            static_cast<int>(std::ceil(1.55f * em)) + 2,
+            static_cast<int>(std::ceil(std::max(closed, 100 * scale)))};
+}
+} // namespace
+SurfaceSize surface_size(const Space& space, int closed, int opened, float dpi_scale, int limit) {
+    if (!space.title_below || !space.closed_title.visible)
+        return {closed, std::max(closed, opened) + 2};
+    const auto m = caption_metrics(space, static_cast<float>(closed), dpi_scale);
+    const int extra = m.gap + m.height + 2;
+    closed = std::min(closed, std::max(1, limit - extra));
+    return {closed, std::max({closed + 2 * extra, opened, m.width}) + 2};
+}
+void set_diameters(Frame& f, float closed, float opened, const Space* space, float dpi_scale) {
     const float t = water::spread(f.progress);
     const float diameter = std::lerp(closed, opened, t);
     f.zoom = diameter * 800.f / (f.side * std::lerp(290.34f, 768.f, t));
     f.content_zoom = f.zoom;
     const bool a = space && space->closed_shape.custom(), b = space && space->open_shape.custom();
     f.custom = (a && t < 1) || (b && t > 0);
-    if (!f.custom)
-        return;
-    if (b && !f.grid.plan)
+    if (f.custom && b && !f.grid.plan)
         f.content_zoom *= *std::min_element(space->open_shape.radii.begin(), space->open_shape.radii.end());
-    for (size_t i = 0; i < f.contour.size(); ++i)
-        f.contour[i] = std::lerp(a ? 145.17f * space->closed_shape.radii[i] : water::rest[i],
-                                 b ? 384.f * space->open_shape.radii[i] : water::open[i], t);
+    if (f.custom)
+        for (size_t i = 0; i < f.contour.size(); ++i)
+            f.contour[i] = std::lerp(a ? 145.17f * space->closed_shape.radii[i] : water::rest[i],
+                                     b ? 384.f * space->open_shape.radii[i] : water::open[i], t);
+    f.caption = {};
+    if (space && space->title_below && space->closed_title.visible && f.progress < .24f) {
+        const auto m = caption_metrics(*space, closed, dpi_scale);
+        const auto base = bottom_point(f);
+        const LONG width = std::min(f.side, m.width);
+        const LONG left = std::clamp(base.x - width / 2, 0L, f.side - width);
+        const LONG top = base.y + m.gap;
+        f.caption = {left, top, left + width, std::min<LONG>(f.side, top + m.height)};
+        f.caption_em = m.em;
+    }
 }
 float radius(const Frame& f, int index) {
     const auto i = index & 127;
@@ -253,11 +283,50 @@ const std::array<ShapePoint, 128>& water::directions() {
     }();
     return rays;
 }
+POINT bottom_point(const Frame& f) {
+    const auto& rays = water::directions();
+    float bottom = -1.f, first = 0, last = 0;
+    int previous = -1;
+    for (int i = 0; i <= 64; ++i) {
+        const float k = radius(f, i) * f.zoom * f.side / 800.f;
+        const float y = k * rays[i].y;
+        // Preset edges are sampled across many rays. Allow for float round-off.
+        if (y > bottom + .002f) {
+            bottom = y;
+            first = last = k * rays[i].x;
+            previous = i;
+        } else if (previous == i - 1 && std::abs(y - bottom) <= .002f) {
+            // Separate tips of equal height do not form a horizontal edge.
+            last = k * rays[i].x;
+            previous = i;
+        }
+    }
+    return {std::lround((f.side + first + last) * .5f), std::lround(f.side * .5f + bottom)};
+}
+POINT snap_center(const Frame& f, RECT work, POINT rest, DesktopGrid grid) {
+    const POINT base = bottom_point(f);
+    const auto low = fit_center(f, work, {work.left, work.top});
+    const auto high = fit_center(f, work, {work.right, work.bottom});
+    auto snap = [](LONG value, LONG start, LONG end, LONG origin, LONG step) {
+        if (step > 0) {
+            const auto first = std::ceil((start - origin) / static_cast<double>(step));
+            const auto last = std::floor((end - origin) / static_cast<double>(step));
+            if (first <= last) {
+                const auto index = std::round((value - origin) / static_cast<double>(step));
+                return origin + step * static_cast<LONG>(std::clamp(index, first, last));
+            }
+        }
+        return std::clamp(value, start, end);
+    };
+    return {snap(rest.x, low.x, high.x, grid.origin.x - base.x + f.side / 2, grid.step.x),
+            snap(rest.y, low.y, high.y, grid.origin.y - base.y + f.side / 2, grid.step.y)};
+}
 POINT fit_center(const Frame& f, RECT work, POINT rest) {
     // Use the visible silhouette, not the transparent margins of the shared surface.
     const auto& rays = water::directions();
     const float r = reference_radius(f);
-    if (rest.x - r >= work.left && rest.x + r <= work.right && rest.y - r >= work.top &&
+    const bool caption = f.progress == 0 && !IsRectEmpty(&f.caption);
+    if (!caption && rest.x - r >= work.left && rest.x + r <= work.right && rest.y - r >= work.top &&
         rest.y + r <= work.bottom)
         return rest;
     float left = 0, top = 0, right = 0, bottom = 0;
@@ -274,6 +343,11 @@ POINT fit_center(const Frame& f, RECT work, POINT rest) {
         const LONG a = start - std::lround(low + offset), b = end - std::lround(high + offset);
         return std::clamp(value, a, std::max(a, b));
     };
+    if (caption) {
+        left = std::min(left, f.caption.left - f.side * .5f);
+        right = std::max(right, f.caption.right - f.side * .5f);
+        bottom = std::max(bottom, f.caption.bottom - f.side * .5f);
+    }
     return {fit(rest.x, work.left, work.right, left, right), fit(rest.y, work.top, work.bottom, top, bottom)};
 }
 float anchor_size(const Frame& f) {

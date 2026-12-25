@@ -1,5 +1,6 @@
 #pragma once
 #include "core/spaces.hpp"
+#include "core/desktop_grid.hpp"
 #include <windows.h>
 #include <memory>
 #include <cstdint>
@@ -41,9 +42,16 @@ struct Frame {
     bool custom = false;
     float zoom = 1.f;
     float content_zoom = 1.f;
+    RECT caption{}; // Local pixels reserved below the collapsed shape.
+    float caption_em = 0;
     float position(float value) const { return (400.f + (value - 400.f) * content_zoom) * side / 800.f; }
 };
-void set_diameters(Frame& frame, float closed, float opened, const Space* space = nullptr);
+struct SurfaceSize {
+    int closed, side;
+};
+SurfaceSize surface_size(const Space& space, int closed, int opened, float dpi_scale, int limit);
+void set_diameters(Frame& frame, float closed, float opened, const Space* space = nullptr,
+                   float dpi_scale = 1.f);
 void configure_icons(Frame& f, const Space& space, float open_pixels, float pixels_per_dip, int desktop_size);
 float radius(const Frame& f, int index);
 class Renderer {
@@ -69,6 +77,8 @@ class Renderer {
     std::unique_ptr<Impl> p;
 };
 POINT fit_center(const Frame& f, RECT work, POINT rest);
+POINT bottom_point(const Frame& f);
+POINT snap_center(const Frame& f, RECT work, POINT rest, DesktopGrid grid);
 float reference_radius(const Frame& f);
 POINT anchor_point(const Frame& f);
 float anchor_size(const Frame& f);

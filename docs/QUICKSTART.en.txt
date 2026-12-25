@@ -1,4 +1,4 @@
-Widget Studio 0.7.1  /  Windows x64
+Widget Studio 0.7.2  /  Windows x64
 
 Turn a folder into a drop
 
@@ -40,6 +40,9 @@ Getting started
    Freehand strokes close automatically. Deep indentations may be smoothed.
 7. In Title, choose a state and turn on Show title. Use the sliders or drag
    in the preview to position the title. Collapsed titles start hidden.
+   Choose Collapsed and enable Title below shape for a desktop caption.
+   In Motion or the space's right-click menu, enable Snap to desktop icon
+   grid to align the base of the shape with desktop icons after dragging.
 8. Select Simulate and hover over the preview. Use the wheel to scroll rows.
    The bright bead on the right shows your position.
 9. New and Pending changes remain in the editor until Apply (Ctrl+S).

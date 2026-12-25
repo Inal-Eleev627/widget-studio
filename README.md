@@ -2,7 +2,7 @@
 
 Group files, folders, and shortcuts into **spaces** on your Windows desktop. Hover over a drop to see its contents. Move the pointer away and the icons fold back into a drop of water.
 
-[**Download Widget Studio 0.7.1 for Windows x64 (ZIP)**](https://github.com/Inal-Eleev627/widget-studio/releases/download/v0.7.1/WidgetStudio-0.7.1-x64.zip) · [Release notes](https://github.com/Inal-Eleev627/widget-studio/releases/tag/v0.7.1)
+[**Download Widget Studio 0.7.2 for Windows x64 (ZIP)**](https://github.com/Inal-Eleev627/widget-studio/releases/download/v0.7.2/WidgetStudio-0.7.2-x64.zip) · [Release notes](https://github.com/Inal-Eleev627/widget-studio/releases/tag/v0.7.2)
 
 ![The Design space expands under the pointer, reveals eight items, and collapses when the pointer leaves](docs/media/drop.gif)
 
@@ -58,9 +58,9 @@ Select a space in **My widgets**. **New** and **Pending changes** stay in the ed
 | Tab | Settings |
 | --- | --- |
 | **Style** | Pick a water tint, transparency, blur, hover ripple, and icon size. Set the collapsed and expanded diameters independently, up to the monitor's work area. |
-| **Motion** | Set the opening duration from 300 to 1,600 ms. Closing takes 80% of that time. |
+| **Motion** | Set the opening duration from 300 to 1,600 ms. Closing takes 80% of that time. Enable **Snap to desktop icon grid** to align the collapsed space with desktop icons. |
 | **Shape** | Choose a circle, square, triangle, diamond, pentagon, or hexagon. Freehand outlines close automatically and may smooth deep indentations. **Restore drop shape** resets the outline. |
-| **Title** | Show or hide the name. Set the font, size, color, bold, italic, underline, and shadow. Drag the title in the preview or enter its position. |
+| **Title** | Show or hide the name. Set the font, size, color, bold, italic, underline, and shadow. Drag the title in the preview or enter its position. Under **Collapsed**, enable **Title below shape** for a centered desktop caption. |
 
 Choose **Collapsed** or **Expanded** to edit the outline and title for that state. The collapsed title starts hidden. Click a number to enter a value directly. **Enter** or **Tab** confirms, **Esc** cancels, and out-of-range values snap to the nearest limit.
 
@@ -74,6 +74,7 @@ Choose **Collapsed** or **Expanded** to edit the outline and title for that stat
 
 - **Inspect a file.** Rest the pointer on an icon or its label to see the full display name and details from Windows. The fields depend on the file type. You can also hover over folders and shortcuts.
 - **Move a space.** Drag the small bubble at the top of a collapsed drop. Near a screen edge, the drop expands toward available space and returns to its saved position.
+- **Align with desktop icons.** Right-click the water and choose **Snap to desktop icon grid**. The space aligns immediately and again when you release it after dragging. The lowest point of the collapsed shape, or the midpoint of a flat base, lines up with the bottom center of an icon. The caption stays below that point. Each space has its own setting.
 - **Arrange icons.** Drag an item to an empty spot or onto another item to swap them. Scrollable rows snap to cells. Drag beyond the outline to transfer files through Explorer.
 - **Sort.** Right-click the water and choose **Sort by**. Sort by name, size, type, or date modified in either direction. Folders come first. Moving an icon switches back to manual order.
 - **Scroll.** Use the wheel in the drop or preview. A bead on the right tracks your position. Rows follow the outline and reserve space for the title and two-line labels.
