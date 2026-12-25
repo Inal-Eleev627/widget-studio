@@ -1,0 +1,38 @@
+#pragma once
+#include <string>
+#include <vector>
+#include <filesystem>
+
+namespace studio {
+struct Item {
+    std::wstring name;
+    std::wstring path; // empty only for preview samples
+    int sample = -1; // 0..8 = artwork for the starter set
+};
+struct Space {
+    std::wstring name = L"Студия";
+    std::vector<Item> items;
+    int x = -1, y = -1; // center in screen pixels, pair (-1,-1) means auto-place
+    int size = 144; // collapsed diameter in DIPs 80..220
+    int tint = 0; // 0 blue, 1 lilac, 2 peach, 3 mint, 4 pink
+    int transparency = 65; // 0..100
+    int blur = 18; // 0..36
+    int duration = 840; // 300..1600 ms
+    bool ripple = true;
+    bool visible = true;
+};
+using Spaces = std::vector<Space>;
+inline constexpr int max_items = 36;
+inline constexpr int max_spaces = 16;
+Spaces defaults();
+std::filesystem::path config_path();
+Spaces load_spaces(const std::filesystem::path& path = config_path());
+bool save_spaces(const Spaces& spaces, const std::filesystem::path& path = config_path());
+bool add_file(Space& space, const std::wstring& path);
+bool open_item(const Item& item);
+bool launch_peer(bool runtime); // true: start WidgetRuntime.exe, false: WidgetStudio.exe
+inline constexpr wchar_t runtime_class[] = L"WidgetStudio.Runtime.Control";
+inline constexpr wchar_t studio_class[] = L"WidgetStudio.Editor";
+inline constexpr unsigned reload_message = 0x8000 + 74; // posted to top-level control window after save
+inline constexpr unsigned raise_message = 0x8000 + 75;
+}

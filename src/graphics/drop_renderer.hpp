@@ -1,0 +1,29 @@
+#pragma once
+#include "core/spaces.hpp"
+#include <windows.h>
+#include <memory>
+
+namespace studio {
+// Square canvas. Surface pixels are premultiplied BGRA, transparent outside water.
+// At scale 1, closed diameter = 0.35*side, expanded width = 0.95*side.
+struct Frame {
+    int side = 0;
+    float progress = 0;
+    POINT hover = {-1,-1}; // local pixels
+    float ripple = 1; // 0..1 normalized lifetime, 1 means none
+    RECT backdrop = {}; // corresponding screen rect for desktop sampling, empty = preview
+};
+class Renderer {
+public:
+    Renderer();
+    ~Renderer();
+    // Caller owns the returned HBITMAP (DeleteObject). No background outside drop.
+    HBITMAP draw(const Space& space, const Frame& frame);
+    void reset_background();
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p;
+};
+bool inside(const Frame& frame, POINT pt);
+int item_at(const Space& space, const Frame& frame, POINT pt); // -1 when none
+}
