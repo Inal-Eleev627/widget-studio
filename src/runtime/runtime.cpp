@@ -81,8 +81,10 @@ struct Widget {
     void end_rename(bool);
     void resume_hover();
     studio::drop::Motion motion;
-    studio::Frame frame;
-    int closed_px=1, open_px=1;
+    studio::Frame frame, rest_frame;
+    RECT work_area{};
+    void position_window(bool force);
+    int closed_px = 1, open_px = 1;
     Clock::time_point last_tick = Clock::now();
     float ripple = 1.0F;
     bool timer = false, grace = false, tracking = false, hovered = false;
@@ -194,32 +196,42 @@ void Widget::place() {
         space.x = work.left + (width + (2 * (offset % cols) + 1 - cols) * dx) / 2;
         space.y = work.top + (height + (2 * (offset / cols) + 1 - rows) * dy) / 2;
     }
-    const auto monitor=studio::Diameters::for_space(space);
-    const int old_side=frame.side;
-    closed_px=monitor.pixels(space.size);
-    open_px=monitor.pixels(space.expanded_size);
-    frame.side=std::max(closed_px,open_px)+2;
-    if(!moving) {
-        const RECT& area=monitor.work;
-        const LONG margin = frame.side / 2;
-        const LONG mx = std::min(margin, (area.right - area.left) / 2);
-        const LONG my = std::min(margin, (area.bottom - area.top) / 2);
-        space.x = std::clamp<LONG>(space.x, area.left + mx, area.right - mx);
-        space.y = std::clamp<LONG>(space.y, area.top + my, area.bottom - my);
+    const auto monitor = studio::Diameters::for_space(space);
+    const int old_side = frame.side;
+    closed_px = monitor.pixels(space.size);
+    open_px = monitor.pixels(space.expanded_size);
+    frame.side = std::max(closed_px, open_px) + 2;
+    work_area = monitor.work;
+    rest_frame = studio::Frame{frame.side};
+    studio::set_diameters(rest_frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space);
+    auto rest = studio::fit_center(rest_frame, work_area, {space.x, space.y});
+    space.x = rest.x;
+    space.y = rest.y;
+    studio::set_diameters(frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space);
+    position_window(true);
+    if (old_side > 0 && old_side != frame.side && moving)
+        render();
+}
+void Widget::position_window(bool force) {
+    const POINT center = studio::fit_center(frame, work_area, {space.x, space.y});
+    POINT top_left{center.x - frame.side / 2, center.y - frame.side / 2};
+    if (!force && frame.backdrop.left == top_left.x && frame.backdrop.top == top_left.y)
+        return;
+    if (frame.hover.x >= 0 && frame.hover.y >= 0) {
+        frame.hover.x += frame.backdrop.left - top_left.x;
+        frame.hover.y += frame.backdrop.top - top_left.y;
     }
-    POINT top_left{space.x - frame.side / 2, space.y - frame.side / 2};
     frame.backdrop = {top_left.x, top_left.y, top_left.x + frame.side, top_left.y + frame.side};
     if (app.desktop)
         MapWindowPoints(nullptr, app.desktop, &top_left, 1);
     SetWindowPos(window, app.desktop ? HWND_TOP : HWND_BOTTOM, top_left.x, top_left.y, frame.side, frame.side,
                  SWP_NOACTIVATE);
-    if (old_side > 0 && old_side != frame.side && moving)
-        render();
 }
 void Widget::render() {
     frame.notify = window;
     frame.progress = static_cast<float>(motion.progress());
-    studio::set_diameters(frame,static_cast<float>(closed_px),static_cast<float>(open_px),&space);
+    studio::set_diameters(frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space);
+    position_window(false);
     frame.ripple = ripple;
     if (composed) {
         if (app.renderer.present(window, space, frame)) {
@@ -333,15 +345,16 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
         return;
     }
     if (studio::inside(frame, point)) {
-        if(studio::on_anchor(frame,point)){
-            if(hovered){
-                hovered=false;
+        if (studio::on_anchor(frame, point)) {
+            if (hovered) {
+                hovered = false;
                 motion.set_expanded(false);
-                ripple=1.f;
+                ripple = 1.f;
                 animate();
             }
-            SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));
-        } else enter(point);
+            SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+        } else
+            enter(point);
         if (!tracking) {
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
             tracking = TrackMouseEvent(&track) != FALSE;
@@ -803,6 +816,17 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
             grace = false;
             if (busy || edit || pressed || target.active())
                 return 0;
+            // A corner expansion can uncover the stationary pointer. Keep the
+            // original hover area alive without taking input from Explorer.
+            POINT p{};
+            if (!app.test && GetCursorPos(&p)) {
+                POINT rest{p.x - space.x + frame.side / 2, p.y - space.y + frame.side / 2};
+                if (studio::inside(rest_frame, rest) &&
+                    !studio::inside(frame, {p.x - frame.backdrop.left, p.y - frame.backdrop.top})) {
+                    leave();
+                    return 0;
+                }
+            }
             hovered = false;
             frame.hover = {-1, -1};
             motion.set_expanded(false);
@@ -877,7 +901,8 @@ void App::reload() {
     widgets.clear();
     if (!test) {
         std::error_code ec;
-        spaces=std::filesystem::exists(studio::config_path(),ec)?studio::load_spaces():studio::Spaces{};
+        spaces =
+            std::filesystem::exists(studio::config_path(), ec) ? studio::load_spaces() : studio::Spaces{};
     }
     renderer.reset_background();
     for (size_t i = 0; i < spaces.size(); ++i) {
@@ -1101,21 +1126,38 @@ int test_runtime(HINSTANCE instance) {
     widget.advance(2.0);
     if (widget.timer || widget.motion.progress() != 0.0 || app.writes)
         return 10;
-    const auto handle=studio::anchor_point(widget.frame);
-    const auto grip=MAKELPARAM(handle.x,handle.y);
-    SendMessageW(widget.window,WM_MOUSEMOVE,0,grip);
-    if(widget.timer || widget.hovered || !studio::inside(widget.frame,handle)) return 25;
+    const auto handle = studio::anchor_point(widget.frame);
+    const auto grip = MAKELPARAM(handle.x, handle.y);
+    SendMessageW(widget.window, WM_MOUSEMOVE, 0, grip);
+    if (widget.timer || widget.hovered || !studio::inside(widget.frame, handle))
+        return 25;
     const POINT old_center{widget.space.x, widget.space.y};
     app.spaces[0].tint = 4; // Simulate an editor update arriving during a drag.
     SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, grip);
-    SendMessageW(widget.window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(handle.x+30,handle.y+20));
-    if(!widget.moving || widget.motion.progress()!=0.)return 26;
+    SendMessageW(widget.window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(handle.x + 30, handle.y + 20));
+    if (!widget.moving || widget.motion.progress() != 0.)
+        return 26;
     SendMessageW(widget.window, WM_LBUTTONUP, 0, center);
     if (widget.space.x != old_center.x + 30 || widget.space.y != old_center.y + 20)
         return 12;
     if (app.spaces[0].x != widget.space.x || app.spaces[0].y != widget.space.y || app.spaces[0].tint != 4 ||
         app.writes)
         return 13;
+    widget.space.x = widget.work_area.left;
+    widget.space.y = widget.work_area.top;
+    widget.place();
+    const POINT saved{widget.space.x, widget.space.y};
+    const auto anchor = widget.frame.backdrop;
+    widget.enter({widget.frame.side / 2, widget.frame.side / 2});
+    widget.advance(2.);
+    if (widget.frame.backdrop.top <= anchor.top || widget.frame.backdrop.left <= anchor.left ||
+        widget.space.x != saved.x || widget.space.y != saved.y)
+        return 27;
+    widget.leave();
+    SendMessageW(widget.window, WM_TIMER, leave_timer, 0);
+    widget.advance(2.);
+    if (!EqualRect(&anchor, &widget.frame.backdrop) || widget.timer)
+        return 28;
     app.desktop = app.control;
     app.spaces.resize(studio::max_spaces);
     app.reload();

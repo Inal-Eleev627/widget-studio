@@ -7,7 +7,7 @@
 namespace studio::water {
 float spread(float t) {
     const float u = std::min(t / .78f, 1.f);
-    return u * u * (3 - 2 * u) + .022f * std::sin(t * 3.141593f) * std::sin(8.7f * t);
+    return std::clamp(u * u * (3 - 2 * u) + .022f * std::sin(t * 3.141593f) * std::sin(8.7f * t), 0.f, 1.f);
 }
 
 Slot slot(int count, int index) {
@@ -47,6 +47,36 @@ float radius(const Frame& f, int index) {
 }
 float reference_radius(const Frame& f) {
     return std::lerp(145.17f, 384.f, water::spread(f.progress)) * f.zoom * f.side / 800.f;
+}
+POINT fit_center(const Frame& f, RECT work, POINT rest) {
+    // Use the visible silhouette, not the transparent margins of the shared surface.
+    static const auto rays = [] {
+        std::array<ShapePoint, 128> result{};
+        for (int i = 0; i < 128; ++i) {
+            const auto angle = i * std::numbers::pi_v<float> / 64.f;
+            result[i] = {std::cos(angle), std::sin(angle)};
+        }
+        return result;
+    }();
+    const float r = reference_radius(f);
+    if (rest.x - r >= work.left && rest.x + r <= work.right && rest.y - r >= work.top &&
+        rest.y + r <= work.bottom)
+        return rest;
+    float left = 0, top = 0, right = 0, bottom = 0;
+    for (int i = 0; i < 128; ++i) {
+        const float k = radius(f, i) * f.zoom * f.side / 800.f;
+        const float x = k * rays[i].x, y = k * rays[i].y;
+        left = std::min(left, x);
+        right = std::max(right, x);
+        top = std::min(top, y);
+        bottom = std::max(bottom, y);
+    }
+    const float offset = f.side % 2 ? .5f : 0.f;
+    auto fit = [offset](LONG value, LONG start, LONG end, float low, float high) {
+        const LONG a = start - std::lround(low + offset), b = end - std::lround(high + offset);
+        return std::clamp(value, a, std::max(a, b));
+    };
+    return {fit(rest.x, work.left, work.right, left, right), fit(rest.y, work.top, work.bottom, top, bottom)};
 }
 float anchor_size(const Frame& f) {
     const float h = radius(f, 96) * f.zoom * f.side / 800.f;

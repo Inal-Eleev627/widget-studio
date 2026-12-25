@@ -41,6 +41,7 @@ class Renderer {
     struct Impl;
     std::unique_ptr<Impl> p;
 };
+POINT fit_center(const Frame& f, RECT work, POINT rest);
 float reference_radius(const Frame& f);
 POINT anchor_point(const Frame& f);
 float anchor_size(const Frame& f);
