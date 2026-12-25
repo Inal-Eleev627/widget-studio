@@ -1,4 +1,5 @@
 #include "core/spaces.hpp"
+#include "platform/app_icon.hpp"
 #include "core/shell_ops.hpp"
 #include "core/folder_drop.hpp"
 #include "selection.hpp"
@@ -890,6 +891,8 @@ bool App::initialize() {
     type.lpfnWndProc = control_proc;
     type.lpszClassName = control_class;
     type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    if (!studio::set_app_icons(type, instance))
+        return false;
     if (!RegisterClassExW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return false;
     type.style = CS_DBLCLKS;
@@ -946,7 +949,7 @@ void App::add_tray() {
     icon.uID = 1;
     icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     icon.uCallbackMessage = tray_message;
-    icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    icon.hIcon = studio::app_icon(instance, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
     wcscpy_s(icon.szTip, L"Widget Studio — пространства рабочего стола");
     tray = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
 }
@@ -1061,6 +1064,9 @@ int test_runtime(HINSTANCE instance) {
         return 1;
     Widget& widget = *app.widgets[0];
     Widget& other = *app.widgets[1];
+    for (HWND window : {app.control, widget.window, other.window})
+        if (!GetClassLongPtrW(window, GCLP_HICON) || !GetClassLongPtrW(window, GCLP_HICONSM))
+            return 46;
     const unsigned idle_frames = widget.frames, other_frames = other.frames;
     if (!idle_frames || !other_frames || IsWindowVisible(widget.window))
         return 11;

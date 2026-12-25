@@ -1,4 +1,5 @@
 #include "core/spaces.hpp"
+#include "platform/app_icon.hpp"
 #include "resize_cache.hpp"
 #include "numeric_value.hpp"
 #include "shape_pad.hpp"
@@ -158,6 +159,7 @@ struct Editor {
     Model model;
     studio::Renderer renderer;
     std::unique_ptr<Bitmap> landscape;
+    std::unique_ptr<Bitmap> brand{Bitmap::FromHICON(studio::app_icon(GetModuleHandleW(nullptr),48,48))};
     HWND window = nullptr, edit = nullptr;
     HWND numeric_edit = nullptr;
     HFONT numeric_font = nullptr;
@@ -572,7 +574,7 @@ struct Editor {
         g.FillRectangle(&left, 0, 48, 330, 893);
         SolidBrush title(color(0x252b35));
         g.FillRectangle(&title, 0, 0, base_width, 48);
-        small_drop(g, {30, 12, 19, 23}, 0);
+        if(brand) g.DrawImage(brand.get(),RectF{25,9,30,30});
         text(g, L"Widget Studio", {65, 0, 320, 47}, 20);
         text(g, L"—", {1478, 0, 64, 47}, 23, ink, false, StringAlignmentCenter);
         hit({1478, 0, 64, 47}, -1);
@@ -1627,7 +1629,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
             wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
             wc.lpszClassName = studio::studio_class;
             wc.style = CS_DBLCLKS;
-            if (!RegisterClassExW(&wc))
+            if (!studio::set_app_icons(wc, instance) || !RegisterClassExW(&wc))
                 result = 3;
             else {
                 RECT area{};
@@ -1642,7 +1644,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
                 if (!window)
                     result = 4;
                 else if (test) {
-                    result = tests(editor) ? 0 : 5;
+                    result = tests(editor) && GetClassLongPtrW(window, GCLP_HICON) &&
+                             GetClassLongPtrW(window, GCLP_HICONSM) ? 0 : 5;
                     DestroyWindow(window);
                 } else {
                     editor.watch_current();

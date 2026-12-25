@@ -27,3 +27,9 @@ target_include_directories(windows_graphics_smoke PRIVATE "${CMAKE_CURRENT_BINAR
 target_link_libraries(windows_graphics_smoke PRIVATE d3d11 dxgi d2d1 dwrite dcomp)
 add_test(NAME windows.graphics COMMAND windows_graphics_smoke)
 set_tests_properties(windows.graphics PROPERTIES TIMEOUT 20)
+
+add_executable(app_icon_tests app_icon_tests.cpp)
+studio_target(app_icon_tests)
+target_compile_definitions(app_icon_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(app_icon_tests PRIVATE user32 gdi32)
+add_test(NAME windows.app_icon COMMAND app_icon_tests $<TARGET_FILE:WidgetStudio> $<TARGET_FILE:WidgetRuntime>)
