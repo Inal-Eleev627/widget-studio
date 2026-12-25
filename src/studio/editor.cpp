@@ -47,7 +47,12 @@ enum Action {
     Row = 200,
     Eye = 300
 };
+enum class Phase { Applied, Modified, Draft };
 struct Model {
+    Phase phase(size_t index) const {
+        if(originals.at(index).id.empty()) return Phase::Draft;
+        return spaces.at(index)==originals[index] ? Phase::Applied : Phase::Modified;
+    }
     studio::Spaces spaces;
     studio::Spaces originals;
     size_t selected = 0;
@@ -120,37 +125,15 @@ struct Model {
         return true;
     }
     bool preserve_positions(const studio::Spaces& latest) {
-        auto merged = spaces;
-        auto base_snapshot = originals;
-        auto contains = [](const auto& items, const studio::Item& item) {
-            return std::any_of(items.begin(), items.end(), [&](const auto& other) {
-                return other.sample == item.sample && !_wcsicmp(other.path.c_str(), item.path.c_str());
-            });
-        };
-        for (size_t i = 0; i < spaces.size(); ++i) {
-            const auto old = std::find_if(latest.begin(), latest.end(), [&](const auto& s) {
-                return !originals[i].id.empty() && s.id == originals[i].id;
-            });
-            if (old != latest.end()) {
-                merged[i].x = old->x;
-                merged[i].y = old->y;
-                // Retain file updates made on the desktop during this session.
-                const auto& base = originals[i].items;
-                auto& items = merged[i].items;
-                std::erase_if(
-                    items, [&](const auto& it) { return contains(base, it) && !contains(old->items, it); });
-                for (const auto& item : old->items)
-                    if (!contains(base, item) && !contains(items, item))
-                        items.push_back(item);
-                if (items.size() > studio::max_items)
-                    return false;
-                base_snapshot[i].items = old->items;
-            }
+        // Folder contents and position belong to the desktop, never to the draft.
+        for(size_t i=0;i<spaces.size();++i){
+            if(originals[i].id.empty()) continue;
+            const auto found=std::find_if(latest.begin(),latest.end(),[&](const auto& saved){return saved.id==spaces[i].id;});
+            if(found==latest.end()) continue;
+            spaces[i].x=originals[i].x=found->x;
+            spaces[i].y=originals[i].y=found->y;
+            spaces[i].items=originals[i].items=found->items;
         }
-
-        for (size_t i = 0; i < spaces.size(); ++i)
-            spaces[i] = std::move(merged[i]);
-        originals = std::move(base_snapshot);
         return true;
     }
 };
@@ -357,7 +340,13 @@ struct Editor {
                 shape(g, {12, y + 9, 5, 52}, blue, 3);
             }
             small_drop(g, {36, y + 10, 50, 50}, model.spaces[i].tint);
-            text(g, model.spaces[i].name, {107, y, 164, 70}, 23);
+            text(g, model.spaces[i].name, {98, y+5, 174, 34}, 21);
+            const auto phase=model.phase(i);
+            const auto dot=phase==Phase::Draft ? blue : phase==Phase::Modified ? color(0xffc06c) : color(0x7be0bc);
+            SolidBrush badge(dot);
+            g.FillEllipse(&badge,102.f,y+47,8.f,8.f);
+            text(g,phase==Phase::Draft ? L"Новое" : phase==Phase::Modified ? L"Есть изменения" : L"Применено",
+                 {115,y+38,152,25},15,dot);
             hit({22, y, 245, 70}, Row + static_cast<int>(i));
             eye(g, 276, y + 28, model.spaces[i].visible);
             hit({269, y + 12, 42, 46}, Eye + static_cast<int>(i));
@@ -579,6 +568,7 @@ struct Editor {
     void apply() {
         if (isolated) {
             status = L"Тест: изменения проверены";
+            model.originals=model.spaces;
             model.dirty = false;
             return;
         }
@@ -890,9 +880,15 @@ bool tests(Editor& e) {
     DeleteDC(dc);
     if(!full || !reused || e.paints!=full+1) return false;
     e.model = Model(studio::defaults());
+    if(e.model.phase(0)!=Phase::Applied) return false;
+    e.model.current().duration+=10;
+    if(e.model.phase(0)!=Phase::Modified || e.model.phase(1)!=Phase::Applied) return false;
+    e.model.current().duration-=10;
+    if(e.model.phase(0)!=Phase::Applied) return false;
     const auto original = e.model.spaces.size();
     e.status = L"stale";
     e.action(Add);
+    if(e.model.phase(e.model.selected)!=Phase::Draft || !e.model.originals.back().id.empty()) return false;
     if (e.model.spaces.size() != original + 1 || !e.status.empty() || e.model.current().id.empty())
         return false;
     if (!e.model.rename(L"Тест") || e.model.rename(L"") || e.model.rename(L"   ") ||
@@ -991,7 +987,7 @@ bool tests(Editor& e) {
     if (e.model.spaces.size() != 1 || e.model.current().id == final_id)
         return false;
     e.action(Apply);
-    return !e.model.dirty;
+    return !e.model.dirty && e.model.phase(0)==Phase::Applied;
 }
 } // namespace
 
@@ -1026,6 +1022,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
     }
     {
         Editor editor(test || snapshot ? studio::defaults() : studio::load_spaces());
+        std::error_code config_error;
+        if (!test && !snapshot && !std::filesystem::exists(studio::config_path(),config_error))
+            for(auto& initial:editor.model.originals) initial.id.clear();
+        if (snapshot) {
+            editor.model.spaces[1].blur+=1;
+            editor.model.originals[2].id.clear();
+        }
         if (snapshot)
             result = save_snapshot(editor, argv[2]) ? 0 : 2;
         else {

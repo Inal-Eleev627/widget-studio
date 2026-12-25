@@ -23,6 +23,7 @@ struct Space {
     bool ripple = true;
     bool visible = true;
     std::wstring id = new_space_id();
+    bool operator==(const Space&) const = default;
 };
 using Spaces = std::vector<Space>;
 inline constexpr int max_items = 36;

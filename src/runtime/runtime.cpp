@@ -866,8 +866,10 @@ void App::reload() {
     }
     KillTimer(control, 4);
     widgets.clear();
-    if (!test)
-        spaces = studio::load_spaces();
+    if (!test) {
+        std::error_code ec;
+        spaces=std::filesystem::exists(studio::config_path(),ec)?studio::load_spaces():studio::Spaces{};
+    }
     renderer.reset_background();
     for (size_t i = 0; i < spaces.size(); ++i) {
         if (!spaces[i].visible)
