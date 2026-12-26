@@ -1,5 +1,6 @@
 #include "layout.hpp"
 #include "contour.hpp"
+#include "nebula_contour.hpp"
 #include "icon_plan.hpp"
 #include <algorithm>
 #include <cmath>
@@ -247,13 +248,17 @@ void set_diameters(Frame& f, float closed, float opened, const Space* space, flo
     f.zoom = diameter * 800.f / (f.side * std::lerp(290.34f, 768.f, t));
     f.content_zoom = f.zoom;
     const bool a = space && space->closed_shape.custom(), b = space && space->open_shape.custom();
-    f.custom = (a && t < 1) || (b && t > 0);
+    const bool cosmic = space && space->nebula;
+    f.custom = cosmic || (a && t < 1) || (b && t > 0);
     if (f.custom && b && !f.grid.plan)
         f.content_zoom *= *std::min_element(space->open_shape.radii.begin(), space->open_shape.radii.end());
     if (f.custom)
-        for (size_t i = 0; i < f.contour.size(); ++i)
-            f.contour[i] = std::lerp(a ? 145.17f * space->closed_shape.radii[i] : water::rest[i],
-                                     b ? 384.f * space->open_shape.radii[i] : water::open[i], t);
+        for (size_t i = 0; i < f.contour.size(); ++i) {
+            const float idle = cosmic ? 145.17f * nebula::rest[i] / nebula::rest_extent : water::rest[i];
+            const float full = cosmic ? 384.f * nebula::open[i] / nebula::open_extent : water::open[i];
+            f.contour[i] = std::lerp(a ? 145.17f * space->closed_shape.radii[i] : idle,
+                                     b ? 384.f * space->open_shape.radii[i] : full, t);
+        }
     f.caption = {};
     if (space && space->title_below && space->closed_title.visible && f.progress < .24f) {
         const auto m = caption_metrics(*space, closed, dpi_scale);

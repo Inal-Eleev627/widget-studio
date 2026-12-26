@@ -139,4 +139,61 @@ int main() {
     bad_points = original;
     bad_points[10].x = 1.e20f;
     expect(!Shape::from_points(bad_points), "unreasonable coordinates cannot overflow geometry");
+
+    const std::vector<ShapePoint> bowtie{{0, 0}, {100, 100}, {0, 100}, {100, 0}};
+    expect(!Shape::from_points(bowtie), "ordinary contours keep rejecting area cancellation");
+    const auto crossed = Shape::from_points(bowtie, true);
+    expect(crossed && crossed->custom() && crossed->stroke.size() == 4,
+           "nebula preserves a signed-area-cancelling self-intersecting stroke");
+    expect(crossed->crossings().size() == 1, "one crossing produces one star location");
+    expect(std::hypot(crossed->crossings()[0].x, crossed->crossings()[0].y) < .00001f,
+           "crossing coordinates share the centered normalized stroke space");
+    expect(Shape::decode(crossed->encode()) == *crossed, "v2 preserves both envelope and exact stroke");
+    expect(crossed->encode().starts_with(L"v2;"), "crossed shapes select the v2 format");
+    expect(circle->stroke.empty() && Shape::from_points(original, true)->stroke.empty(),
+           "ordinary shapes keep their usual contour even in nebula mode");
+    expect(!Shape::from_points(line, true), "nebula still rejects degenerate lines");
+    const auto infinity = Shape::infinity();
+    expect(infinity.custom() && infinity.stroke.size() <= 128 && infinity.crossings().size() == 1,
+           "infinity preset is a bounded crossed path with one central star");
+    double inclination = 0;
+    for (const auto point : infinity.stroke) {
+        expect(std::hypot(point.x, point.y) <= .901f, "stroke leaves room for its envelope padding");
+        inclination += point.x * point.y;
+    }
+    expect(inclination < 0, "infinity runs from lower left to upper right in screen coordinates");
+    expect(Shape::decode(infinity.encode()) == infinity && infinity.encode().size() < 8192,
+           "full-size stroke persists within a bounded INI value");
+    auto vertex_crossing = *crossed;
+    vertex_crossing.stroke = {{-.6f, -.6f}, {0, 0}, {.6f, .6f}, {-.6f, .6f},
+                             {0, 0}, {.6f, -.6f}};
+    expect(vertex_crossing.crossings().size() == 1,
+           "revisited crossing vertices are detected and deduplicated");
+    broken = *crossed;
+    broken.stroke[0].x = std::numeric_limits<float>::quiet_NaN();
+    expect(!broken.custom() && broken.encode().empty(), "nonfinite stroke cannot persist");
+    broken = *crossed;
+    broken.stroke[0] = {1.f, 1.f};
+    expect(!broken.custom(), "stroke outside the unit disc is invalid");
+    broken = *crossed;
+    broken.stroke.resize(129);
+    expect(!broken.custom(), "oversized stroke cannot persist");
+    expect(Shape::decode(crossed->encode() + L",0") == builtin, "v2 rejects extra coordinates");
+    for (const auto& shape : {*crossed, infinity}) {
+        constexpr double turn = 6.2831853071795864769;
+        for (size_t edge = 0; edge < shape.stroke.size(); ++edge) {
+            const auto a = shape.stroke[edge], b = shape.stroke[(edge + 1) % shape.stroke.size()];
+            for (int step = 0; step <= 20; ++step) {
+                const double t = step / 20.;
+                const double x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
+                double index = std::atan2(y, x) * 128. / turn;
+                if (index < 0) index += 128.;
+                const size_t i = static_cast<size_t>(index) % 128;
+                const double fraction = index - std::floor(index);
+                const double radius = shape.radii[i] * (1. - fraction) + shape.radii[(i + 1) % 128] * fraction;
+                expect(radius >= std::hypot(x, y) + .06,
+                       "layout envelope includes every segment with visible padding");
+            }
+        }
+    }
 }

@@ -84,6 +84,25 @@ static void check_contour(studio::Space& space) {
 int main() {
     using namespace studio;
     {
+        auto s = defaults().front();
+        Frame f{800, 1};
+        configure_icons(f, s, 392, 1, 48);
+        const auto water_plan = f.grid.plan;
+        s.nebula = true;
+        set_diameters(f, 290, 768, &s);
+        configure_icons(f, s, 392, 1, 48);
+        expect(f.custom && f.grid.plan != water_plan, "Nebula has its own cloud and content boundaries");
+        expect(f.grid.columns == 3 && f.grid.rows == 2 && f.grid.plan->capacity() == 6,
+               "Default nebula keeps two balanced three-file rows");
+        for (auto p : f.grid.plan->slots) {
+            const POINT hit{std::lround(p.x), std::lround(p.y)};
+            expect(inside(f, hit), "Nebula grid remains clickable");
+        }
+        s.open_shape = Shape::infinity();
+        s.items.resize(85);
+        check_contour(s);
+    }
+    {
         Space s;
         s.closed_shape = make_shape_preset(ShapePreset::Square);
         Frame f{400};

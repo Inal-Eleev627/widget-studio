@@ -31,6 +31,17 @@ float3 material(float2 uv, float angle, float depth, float offset) {
     float3 rim = lookup(angle,offset+24+band).rgb;
     return lerp(rim,base,smoothstep(.087,.128,depth));
 }
+float contourRadius(float angle) {
+    float radius = lerp(lookup(angle,0).w,lookup(angle,48).w,state.x);
+    [branch] if (geometry.y > 0) {
+        float a = angle + 128;
+        uint lo = (uint)floor(a) & 127, hi = (lo + 1) & 127;
+        radius = lerp(contour[lo >> 2][lo & 3], contour[hi >> 2][hi & 3], frac(a));
+    }
+    return radius;
+}
+#include "nebula.hlsli"
+
 float4 psMain(Vertex v) : SV_Target {
     float2 p = (v.uv-.5)*800/geometry.x;
     float r = length(p);
@@ -38,12 +49,7 @@ float4 psMain(Vertex v) : SV_Target {
     [branch] if (r > geometry.z + pointer.w + .1) return 0;
     float t = state.x;
     float angle = atan2(p.y,p.x+.00001)*20.37183272;
-    float radius = lerp(lookup(angle,0).w,lookup(angle,48).w,t);
-    [branch] if (geometry.y > 0) {
-        float a = angle + 128;
-        uint lo = (uint)floor(a) & 127, hi = (lo + 1) & 127;
-        radius = lerp(contour[lo >> 2][lo & 3], contour[hi >> 2][hi & 3], frac(a));
-    }
+    float radius = contourRadius(angle);
     float dist = radius-r;
     if (dist < -pointer.w) return 0;
     float depth = max(0,dist/radius);

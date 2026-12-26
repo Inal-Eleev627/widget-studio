@@ -38,6 +38,7 @@ struct SpaceSettings {
     int transparency = 65; // 0..100
     int blur = 18;         // 0..36
     int duration = 840;    // 300..1600 ms
+    bool nebula = false;
     bool ripple = true;
     bool visible = true;
     std::wstring id = new_space_id();

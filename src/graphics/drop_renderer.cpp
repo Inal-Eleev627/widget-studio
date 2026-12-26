@@ -4,6 +4,9 @@
 #include "lights.hpp"
 #include "contour.hpp"
 #include "lru_cache.hpp"
+#include "nebula_field.hpp"
+#include "nebula_contour.hpp"
+#include <list>
 #include <d3d11.h>
 #include <dcomp.h>
 #include <d2d1_1.h>
@@ -24,6 +27,7 @@
 #include <mutex>
 #include "drop_vs.h"
 #include "drop_ps.h"
+#include "drop_nebula.h"
 
 using Microsoft::WRL::ComPtr;
 namespace studio {
@@ -211,10 +215,15 @@ struct Renderer::Impl {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11VertexShader> vertex;
-    ComPtr<ID3D11PixelShader> pixel;
+    ComPtr<ID3D11PixelShader> pixel, nebula;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> sampler;
-    ComPtr<ID3D11ShaderResourceView> lut, scene;
+    ComPtr<ID3D11ShaderResourceView> lut, scene, cloud, core, emission;
+    struct StrokeMap {
+        std::vector<ShapePoint> path;
+        ComPtr<ID3D11ShaderResourceView> map;
+    };
+    std::list<StrokeMap> strokes;
     ComPtr<ID3D11Texture2D> target, stage;
     struct Layer {
         ComPtr<IDCompositionTarget> tree;
@@ -312,6 +321,34 @@ struct Renderer::Impl {
         desktop = useDesktop;
         scene = texture(img.w, img.h, DXGI_FORMAT_B8G8R8A8_UNORM, img.pixels.data(), img.w * 4);
     }
+    void prepare_nebula() {
+        if (nebula)
+            return;
+        auto map = [&](const wchar_t* name, UINT size) {
+            const auto img = read(assets() / name, size);
+            return texture(img.w, img.h, DXGI_FORMAT_B8G8R8A8_UNORM, img.pixels.data(), img.w * 4);
+        };
+        cloud = map(L"nebula.png", 1536);
+        emission = map(L"nebula-emission.png", 1536);
+        core = map(L"nebula-rest.png", 640);
+        require(device->CreatePixelShader(drop_nebula, sizeof(drop_nebula), nullptr, &nebula));
+    }
+    ID3D11ShaderResourceView* stroke_map(const Shape& shape) {
+        if (shape.stroke.empty())
+            return nullptr;
+        for (auto it = strokes.begin(); it != strokes.end(); ++it)
+            if (it->path == shape.stroke) {
+                strokes.splice(strokes.begin(), strokes, it);
+                return strokes.front().map.Get();
+            }
+        constexpr auto size = studio::nebula::resolution;
+        auto pixels = studio::nebula::field(shape);
+        strokes.push_front({shape.stroke, texture(size, size, DXGI_FORMAT_R8G8_UNORM, pixels.data(),
+                                                  size * sizeof(studio::nebula::Distances))});
+        if (strokes.size() > 16)
+            strokes.pop_back();
+        return strokes.front().map.Get();
+    }
     void resize(int size) {
         if (side == size)
             return;
@@ -382,6 +419,9 @@ struct Renderer::Impl {
         for (int i = 0; i < 128; ++i) {
             colors[i].w = water::rest[i];
             colors[48 * 128 + i].w = water::open[i];
+            colors[128 + i].w = studio::nebula::rest[i];
+            colors[49 * 128 + i].w = studio::nebula::open[i];
+            colors[50 * 128 + i].w = studio::nebula::band_percent[i] * .01f;
         }
         lut = texture(128, 96, DXGI_FORMAT_R32G32B32A32_FLOAT, colors.get(), 128 * sizeof(Vec4));
         ComPtr<IDXGIDevice> dxgi;
@@ -581,6 +621,10 @@ struct Renderer::Impl {
             canvas->BeginDraw();
             canvas->SetTransform(D2D1::Matrix3x2F::Identity());
             draw_title(s, f, false, 1.f - smooth(.02f, .24f, u));
+            if (s.nebula) {
+                require(canvas->EndDraw());
+                return;
+            }
             canvas->SetTransform(D2D1::Matrix3x2F::Identity());
             const auto point = anchor_point(f);
             const float size = anchor_size(f), a = 1.f - smooth(.08f, .23f, u);
@@ -730,6 +774,18 @@ struct Renderer::Impl {
             values.accent = {.55f * ((rgb >> 16) / 255.f - .26f), .55f * (((rgb >> 8) & 255) / 255.f - .37f),
                              .55f * ((rgb & 255) / 255.f - .55f), 1};
         }
+        if (s.nebula) {
+            values.geometry.w = f.nebula_time;
+            values.state.w = s.ripple ? values.state.w : 0;
+            if (u < .23f) {
+                const auto grip = anchor_point(f);
+                values.pointer = {grip.x + .5f, grip.y + .5f, anchor_size(f), m / f.zoom};
+            }
+            values.mapping = {s.closed_shape.stroke.empty() ? 0.f : 1.f,
+                              s.open_shape.stroke.empty() ? 0.f : 1.f,
+                              s.closed_shape.custom() ? 1.f : 0.f, 0};
+            return values;
+        }
         values.mapping = {.22f, 0, .56f, 1};
         if (desktop) {
             MONITORINFO info{};
@@ -764,7 +820,10 @@ struct Renderer::Impl {
     }
     void paint(const Space& s, const Frame& f) {
         resize(f.side);
-        background(f.backdrop.right > f.backdrop.left);
+        if (s.nebula)
+            prepare_nebula();
+        else
+            background(f.backdrop.right > f.backdrop.left);
         const auto data = params(s, f);
         D3D11_MAPPED_SUBRESOURCE mapped{};
         require(context->Map(constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
@@ -775,11 +834,15 @@ struct Renderer::Impl {
         context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(vertex.Get(), nullptr, 0);
-        context->PSSetShader(pixel.Get(), nullptr, 0);
+        context->PSSetShader(s.nebula ? nebula.Get() : pixel.Get(), nullptr, 0);
         context->PSSetSamplers(0, 1, sampler.GetAddressOf());
         context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
-        ID3D11ShaderResourceView* textures[] = {lut.Get(), scene.Get()};
-        context->PSSetShaderResources(0, 2, textures);
+        ID3D11ShaderResourceView* textures[] = {lut.Get(), s.nebula ? cloud.Get() : scene.Get(),
+                                               s.nebula ? core.Get() : nullptr,
+                                               s.nebula && f.progress < 1 ? stroke_map(s.closed_shape) : nullptr,
+                                               s.nebula && f.progress > 0 ? stroke_map(s.open_shape) : nullptr,
+                                               s.nebula ? emission.Get() : nullptr};
+        context->PSSetShaderResources(0, ARRAYSIZE(textures), textures);
         context->Draw(3, 0);
         context->OMSetRenderTargets(0, nullptr, nullptr);
         content(s, f);

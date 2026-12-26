@@ -11,6 +11,7 @@
 #include <utility>
 #include "graphics/drop_renderer.hpp"
 #include "widgets/drop/motion.hpp"
+#include "widgets/nebula/flow.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
@@ -38,6 +39,9 @@ constexpr wchar_t test_control_class[] = L"WidgetStudio.Runtime.TestControl";
 constexpr UINT menu_studio = 1, menu_exit = 2, menu_paste = 3, menu_folder = 4, menu_link = 5,
                menu_refresh = 6, menu_new = 7, menu_restore = 8, menu_migrate = 9, menu_order = 10,
                menu_ascending = 15, menu_descending = 16, menu_grid = 17;
+bool needs_nebula_flow(const studio::SpaceSettings& space, double progress, bool visible) {
+    return space.visible && visible && studio::nebula::enabled(space, progress);
+}
 struct App;
 struct Widget;
 LRESULT CALLBACK control_proc(HWND, UINT, WPARAM, LPARAM);
@@ -98,6 +102,7 @@ struct Widget {
     int closed_px = 1, open_px = 1;
     Clock::time_point last_tick = Clock::now();
     float ripple = 1.0F;
+    studio::nebula::Flow gas;
     bool timer = false, grace = false, tracking = false, hovered = false;
     studio::FramePacer pacer;
     bool composed = true;
@@ -116,6 +121,7 @@ struct Widget {
     void update_tooltip(int hit);
     void leave();
     void animate();
+    bool nebula_flow() const;
     void advance(double elapsed);
     void pointer_move(POINT point, WPARAM keys);
     void context(POINT point);
@@ -317,10 +323,15 @@ void Widget::render() {
     DeleteObject(bitmap);
 }
 void Widget::animate() {
-    if (timer || (!motion.needs_frame() && ripple >= 1.0F))
+    if (space.nebula && !app.test && (!IsWindowVisible(window) || IsIconic(window)))
+        return;
+    if (timer || (!motion.needs_frame() && ripple >= 1.0F && !nebula_flow()))
         return;
     last_tick = Clock::now();
     timer = pacer.start(window);
+}
+bool Widget::nebula_flow() const {
+    return space.nebula && needs_nebula_flow(space, motion.progress(), IsWindowVisible(window) && !IsIconic(window));
 }
 int Widget::enter(POINT point) {
     if (grace) {
@@ -333,10 +344,10 @@ int Widget::enter(POINT point) {
     if (!hovered) {
         hovered = true;
         motion.set_expanded(true);
-        if (space.ripple)
+        if (space.ripple && !space.nebula)
             ripple = 0.0F;
         render();
-    } else if (!timer) {
+    } else if (!motion.needs_frame() && ripple >= 1.0F) {
         hit = studio::item_at(space, frame, point);
         if (hit != studio::item_at(space, frame, previous))
             render();
@@ -357,17 +368,29 @@ void Widget::leave() {
         grace = SetTimer(window, leave_timer, 180, nullptr) != 0;
 }
 void Widget::advance(double elapsed) {
+    if (space.nebula && !app.test && (!IsWindowVisible(window) || IsIconic(window))) {
+        pacer.stop();
+        timer = false;
+        return;
+    }
+    const bool transitioning = motion.needs_frame() || ripple < 1.0F;
     const double speed = 840.0 / static_cast<double>(space.duration);
     const bool changed = motion.advance(studio::drop::Motion::Seconds(elapsed * speed));
     const float old_ripple = ripple;
     ripple = std::min(1.0F, ripple + static_cast<float>(elapsed / 0.62));
-    if (changed || ripple != old_ripple)
+    const bool flow = nebula_flow();
+    const bool flow_frame = gas.advance(elapsed, flow);
+    frame.nebula_time = static_cast<float>(gas.seconds);
+    if (changed || ripple != old_ripple || flow_frame)
         render();
-    if (!motion.needs_frame() && ripple >= 1.0F && timer) {
-        pacer.stop();
-        timer = false;
+    if (!motion.needs_frame() && ripple >= 1.0F) {
+        if (!flow && timer) {
+            pacer.stop();
+            timer = false;
+        }
         // The last frame can reveal a file under a stationary pointer.
-        update_tooltip(studio::item_at(space, frame, frame.hover));
+        if (transitioning)
+            update_tooltip(studio::item_at(space, frame, frame.hover));
     }
 }
 void Widget::cancel_arrangement() {
@@ -1096,6 +1119,33 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
                 resume_hover();
         }
         return 0;
+    case WM_SHOWWINDOW:
+        if (space.nebula && !wparam) {
+            pacer.stop();
+            timer = false;
+            gas.pending = 0;
+        }
+        break;
+    case WM_WINDOWPOSCHANGED: {
+        const auto* position = reinterpret_cast<const WINDOWPOS*>(lparam);
+        const LRESULT handled = DefWindowProcW(window, message, wparam, lparam);
+        if (space.nebula && position && (position->flags & SWP_SHOWWINDOW)) {
+            render();
+            animate();
+        }
+        return handled;
+    }
+    case WM_SIZE:
+        if (space.nebula) {
+            if (wparam == SIZE_MINIMIZED) {
+                pacer.stop();
+                timer = false;
+                gas.pending = 0;
+            } else {
+                animate();
+            }
+        }
+        break;
     case studio::animation_frame:
     case WM_TIMER:
         if (wparam == 3) {
@@ -1723,6 +1773,37 @@ int test_runtime(HINSTANCE instance) {
     widget.save_position();
     if (!EqualRect(&snapped, &widget.frame.backdrop) || !widget.toggle_grid() || app.spaces[0].snap_to_grid)
         return 98;
+    studio::SpaceSettings nebula;
+    nebula.nebula = true;
+    if (!needs_nebula_flow(nebula, 1.0, true) || needs_nebula_flow(nebula, 0.0, true) ||
+        needs_nebula_flow(nebula, 1.0, false))
+        return 99;
+    nebula.ripple = false;
+    if (needs_nebula_flow(nebula, 1.0, true))
+        return 100;
+    nebula.ripple = true;
+    nebula.blur = 0;
+    if (needs_nebula_flow(nebula, 1.0, true))
+        return 104;
+    nebula.blur = 18;
+    nebula.nebula = false;
+    if (needs_nebula_flow(nebula, 1.0, true))
+        return 101;
+    nebula.nebula = true;
+    nebula.visible = false;
+    if (needs_nebula_flow(nebula, 1.0, true))
+        return 102;
+    // Hidden test windows still exercise transitions, but never schedule continuous flow.
+    other.space.nebula = true;
+    other.space.ripple = true;
+    other.enter({other.frame.side / 2, other.frame.side / 2});
+    other.advance(2.0);
+    const unsigned nebula_frames = other.frames;
+    const float nebula_time = other.frame.nebula_time;
+    other.animate();
+    other.advance(2.0);
+    if (other.timer || other.frames != nebula_frames || other.frame.nebula_time != nebula_time)
+        return 103;
     app.desktop = app.control;
     app.spaces.clear();
     app.spaces.resize(32);

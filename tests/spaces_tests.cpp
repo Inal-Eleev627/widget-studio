@@ -50,6 +50,8 @@ int main() {
     check(spaces.size() == 3, "three defaults");
     check(spaces[0].name == L"Студия" && spaces[0].items.size() == 9, "starter set");
     check(spaces[1].tint == 2 && spaces[2].tint == 3, "default tints");
+    check(std::none_of(spaces.begin(), spaces.end(), [](const auto& space) { return space.nebula; }),
+          "existing spaces use the drop style by default");
     for (int i = 0; i < 9; ++i) {
         const auto& item = spaces[0].items[static_cast<std::size_t>(i)];
         check(item.sample == i && item.path.empty(), "safe sample");
@@ -80,6 +82,24 @@ int main() {
               "preset selection in both poses survives settings restart");
     }
     check(studio::load_spaces(config).size() == 3, "missing config defaults");
+    {
+        const auto styles_config = directory / L"styles.ini";
+        auto styles = studio::defaults();
+        styles[1].nebula = true;
+        styles[1].closed_shape = studio::Shape::infinity();
+        styles[1].ripple = false;
+        styles[2].nebula = true;
+        styles[2].open_shape = studio::Shape::infinity();
+        check(studio::save_spaces(styles, styles_config) &&
+                  studio::load_spaces(styles_config) == styles,
+              "independent nebula style and inward flow survive save and reload");
+        check(WritePrivateProfileStringW(L"space.1", L"nebula", nullptr, styles_config.c_str()),
+              "simulate legacy space without a style key");
+        auto legacy_styles = studio::load_spaces(styles_config);
+        check(!legacy_styles[1].nebula && !legacy_styles[1].ripple && legacy_styles[2].nebula &&
+                  legacy_styles[1].items == styles[1].items && legacy_styles[1].id == styles[1].id,
+              "legacy style defaults to drop without changing contents, identity or motion setting");
+    }
     {
         studio::Space sorted;
         const auto base = studio::space_folder(sorted, config);

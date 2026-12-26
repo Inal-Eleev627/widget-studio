@@ -10,6 +10,7 @@ struct Box {
 // Immutable for one combination of open contour, icon metrics, title and item count.
 struct IconPlan {
     Shape shape;
+    bool nebula = false;
     TitleStyle style;
     std::wstring name;
     int count = 0, dip = 0, last_row = 0;

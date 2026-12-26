@@ -1,10 +1,108 @@
 #include "graphics/drop_renderer.hpp"
 #include "core/shape_presets.hpp"
 #include "graphics/lru_cache.hpp"
+#include "graphics/nebula_contour.hpp"
+#include <numbers>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+
+static bool check_nebula(studio::Renderer& renderer, studio::Space space) {
+    space.nebula = true;
+    space.ripple = true;
+    space.blur = 18;
+    space.items.resize(1);
+    space.open_title.visible = false;
+    studio::Frame frame{400, 1};
+    frame.custom = true;
+    frame.contour.fill(360.f);
+    auto sample = [&](float time) {
+        frame.nebula_time = time;
+        auto image = renderer.draw(space, frame);
+        BITMAP bitmap{};
+        if (!image || !GetObjectW(image, sizeof(bitmap), &bitmap))
+            throw std::runtime_error("Nebula draw failed");
+        const auto* pixels = static_cast<const DWORD*>(bitmap.bmBits);
+        std::vector<DWORD> result(pixels, pixels + frame.side * frame.side);
+        DeleteObject(image);
+        return result;
+    };
+    const auto first = sample(0), later = sample(.48f);
+    int moving[4]{}, inner = 0, visible = 0;
+    for (int y = 0; y < frame.side; ++y)
+        for (int x = 0; x < frame.side; ++x) {
+            const int i = y * frame.side + x;
+            const auto r = std::hypot(x - 199.5, y - 199.5) / 180;
+            if (r > 1.01 && first[i])
+                return false;
+            if (first[i] != later[i]) {
+                // Allow half a percent for sampling at the edge of the 16% path.
+                const double angle = 128 + std::atan2(y - 199.5, x - 199.5) * 64 / std::numbers::pi;
+                const int ray = static_cast<int>(angle);
+                const auto& band = studio::nebula::band_percent;
+                const double ridge = .01 * std::lerp(band[ray % 128], band[(ray + 1) % 128], angle - ray);
+                if (r < ridge - .11 || r > ridge + .06)
+                    return false;
+                for (int shift : {0, 8, 16}) {
+                    const int a = (first[i] >> shift) & 255, b = (later[i] >> shift) & 255;
+                    if (std::abs(a - b) >= 12) {
+                        ++visible;
+                        break;
+                    }
+                }
+                if (r < .72)
+                    ++inner;
+                if (r < .84)
+                    ++moving[(x >= 200) + 2 * (y >= 200)];
+            }
+        }
+    if (visible < 8000) {
+        std::fprintf(stderr, "Only %d pixels show clear filament motion.\n", visible);
+        return false;
+    }
+    if (inner < 2500)
+        return false;
+    for (int count : moving)
+        if (count < 1000)
+            return false;
+    // Removing the static component reveals which direction the gas travels.
+    const auto early = sample(.14f), late = sample(.28f);
+    double inward = 0, outward = 0;
+    auto intensity = [](DWORD pixel) { return static_cast<double>(pixel & 255); };
+    for (int y = 16; y < 384; ++y)
+        for (int x = 16; x < 384; ++x) {
+            const auto r = std::hypot(x - 199.5, y - 199.5);
+            if (r < 90 || r > 151)
+                continue;
+            const int i = y * 400 + x;
+            const int step = std::lround((x - 199.5) * 2 / r) + 400 * std::lround((y - 199.5) * 2 / r);
+            const double change = intensity(early[i]) - intensity(first[i]);
+            inward += change * (intensity(late[i - step]) - intensity(early[i - step]));
+            outward += change * (intensity(late[i + step]) - intensity(early[i + step]));
+        }
+    if (inward <= 0 || inward <= outward * 1.2)
+        return false;
+    space.ripple = false;
+    if (sample(0) != sample(.48f))
+        return false;
+    space.ripple = true;
+    frame.progress = 0;
+    frame.contour.fill(140.f);
+    if (sample(0) != sample(.48f))
+        return false;
+    const auto grip = studio::anchor_point(frame);
+    const auto center = sample(0)[grip.y * 400 + grip.x];
+    if (((center >> 16) & 255) < 225 || (center & 255) < 225 || !studio::on_anchor(frame, grip))
+        return false;
+    space.closed_shape = studio::Shape::infinity();
+    for (auto& point : space.closed_shape.stroke)
+        point.x = point.x * .7f + .2f;
+    frame.contour.fill(145.17f);
+    const auto crossed = sample(0);
+    // A translated crossing must move the flare away from the origin.
+    return (crossed[200 * 400 + 214] & 255) > 210 && (crossed[200 * 400 + 200] & 255) < 190;
+}
 
 int wmain(int argc, wchar_t** argv) {
     studio::LruCache<int, int> cache(3);
@@ -38,6 +136,44 @@ int wmain(int argc, wchar_t** argv) {
     studio::Renderer renderer;
     const auto spaces = studio::defaults();
     const auto& drop = spaces.front();
+    const std::wstring_view option = argc == 3 ? argv[1] : L"";
+    if (option == L"--nebula" || option == L"--nebula-samples" || option == L"--nebula-empty") {
+        const bool compare = option == L"--nebula-samples";
+        const bool empty = option == L"--nebula-empty";
+        auto demo = drop;
+        demo.nebula = true;
+        demo.name = empty ? L"Space 4" : L"Туманность";
+        demo.items.resize(empty ? 0 : compare ? 1 : 6);
+        demo.open_title.visible = !compare;
+        demo.ripple = true;
+        studio::Frame f{640};
+        std::ofstream out(std::filesystem::path(argv[2]), std::ios::binary);
+        const int frames = compare ? 4 : empty ? 60 : 180;
+        for (int i = 0; i < frames; ++i) {
+            if (compare) {
+                f.side = i ? 1424 : 320;
+                f.progress = i ? 1.f : 0.f;
+                f.nebula_time = i * .61f;
+                studio::set_diameters(f, 320, 1424, &demo);
+            } else {
+                f.progress = empty ? 1.f : std::clamp((i - 15) / 25.f, 0.f, 1.f);
+                f.nebula_time = i / 30.f;
+                studio::set_diameters(f, 224, 630, &demo);
+                studio::configure_icons(f, demo, 630, 1.5f, 48);
+            }
+            auto image = renderer.draw(demo, f);
+            BITMAP bitmap{};
+            if (!image || !GetObjectW(image, sizeof(bitmap), &bitmap) ||
+                !out.write(static_cast<const char*>(bitmap.bmBits), f.side * f.side * 4))
+                return 64;
+            DeleteObject(image);
+        }
+        return 0;
+    }
+    if (!check_nebula(renderer, drop)) {
+        std::fprintf(stderr, "Expected inward flow across the luminous band with a still halo and center.\n");
+        return 63;
+    }
     for (int t : {0, 40, 100}) {
         studio::Frame f{800, t / 100.f};
         HBITMAP h = renderer.draw(drop, f);

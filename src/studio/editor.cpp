@@ -13,6 +13,7 @@
 #include "core/folder_drop.hpp"
 #include "graphics/drop_renderer.hpp"
 #include "widgets/drop/motion.hpp"
+#include "widgets/nebula/flow.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <objidl.h>
@@ -68,6 +69,9 @@ enum Action {
     Duration,
     Palette,
     ResetTint,
+    DropStyle,
+    NebulaStyle,
+    InfinityShape,
     ShapePresetFirst = 100,
     IconFirst = 120,
     Row = 200,
@@ -248,7 +252,7 @@ struct Model {
 struct Editor {
     Model model;
     studio::Renderer renderer;
-    std::unique_ptr<Bitmap> landscape;
+    std::unique_ptr<Bitmap> landscape, nebula_sky, nebula_icon;
     std::unique_ptr<Bitmap> brand{Bitmap::FromHICON(studio::app_icon(GetModuleHandleW(nullptr), 48, 48))};
     HWND window = nullptr, edit = nullptr;
     HWND numeric_edit = nullptr;
@@ -265,19 +269,42 @@ struct Editor {
     studio::drop::Motion preview;
     studio::FramePacer pacer;
     std::chrono::steady_clock::time_point last_tick = std::chrono::steady_clock::now();
+    studio::nebula::Flow flow;
+    bool nebula_flow() const {
+        return !model.spaces.empty() &&
+               studio::nebula::enabled(model.spaces[model.selected], preview.progress());
+    }
+    bool preview_visible() const {
+        return window && IsWindowVisible(window) && !IsIconic(window) && !sizing;
+    }
+    void sync_preview_pacer() {
+        if (preview_visible() && !model.spaces.empty() && (preview.needs_frame() || nebula_flow())) {
+            if (!pacer.active()) {
+                last_tick = std::chrono::steady_clock::now();
+                flow.pending = 0;
+                pacer.start(window);
+            }
+        } else if (pacer.active())
+            pacer.stop();
+    }
+    bool advance_preview(double elapsed) {
+        if (model.spaces.empty())
+            return false;
+        const bool changed = preview.advance(studio::drop::Motion::Seconds(elapsed * 840 / model.current().duration));
+        return flow.advance(elapsed, nebula_flow()) || changed;
+    }
     void tick() {
-        if (model.spaces.empty()) {
+        if (!preview_visible() || model.spaces.empty()) {
             pacer.stop();
             return;
         }
         const auto now = std::chrono::steady_clock::now();
         const double elapsed = std::chrono::duration<double>(now - last_tick).count();
         last_tick = now;
-        if (preview.advance(studio::drop::Motion::Seconds(elapsed * 840 / model.current().duration)))
-            invalidate();
-        if (!preview.needs_frame())
-            pacer.stop();
-        else
+        if (advance_preview(elapsed))
+            invalidate_preview();
+        sync_preview_pacer();
+        if (pacer.active())
             pacer.schedule();
     }
     bool demo = false;
@@ -296,6 +323,8 @@ struct Editor {
         auto image = std::make_unique<Bitmap>(asset.c_str());
         if (image->GetLastStatus() == Ok)
             landscape = std::move(image);
+        nebula_sky = std::make_unique<Bitmap>((asset.parent_path() / L"nebula-sky.png").c_str());
+        nebula_icon = std::make_unique<Bitmap>((asset.parent_path() / L"nebula-rest.png").c_str());
     }
     RectF numeric_rect(NumericField field) const {
         switch (field) {
@@ -457,8 +486,18 @@ struct Editor {
         invalidate();
     }
     void invalidate() {
+        full_repaint = true;
+        sync_preview_pacer();
         if (window)
             InvalidateRect(window, nullptr, FALSE);
+    }
+    void invalidate_preview() {
+        preview_repaint = true;
+        if (window) {
+            const RECT area{static_cast<LONG>(330 * sx), static_cast<LONG>(48 * sy),
+                            static_cast<LONG>(std::ceil(1235 * sx)), static_cast<LONG>(std::ceil(941 * sy))};
+            InvalidateRect(window, &area, FALSE);
+        }
     }
     void shape(Graphics& g, RectF r, Color fill, float radius = 10, Color stroke = Color(0, 0, 0, 0)) {
         GraphicsPath p;
@@ -500,12 +539,22 @@ struct Editor {
         if (!visible)
             g.DrawLine(&p, x, y + 18, x + 24, y - 3);
     }
-    unsigned tint_color(int tint, int custom) const {
+    unsigned tint_color(int tint, int custom, bool nebula = false) const {
         constexpr unsigned colors[]{0x7ab8ee, 0xb3a0e9, 0xf5b89f, 0x71d9bf, 0xf49ab9};
-        return custom < 0 ? colors[std::clamp(tint, 0, 4)] : static_cast<unsigned>(custom);
+        return custom < 0 ? (nebula && tint == 0 ? 0xb671d9 : colors[std::clamp(tint, 0, 4)])
+                          : static_cast<unsigned>(custom);
     }
-    void small_drop(Graphics& g, RectF r, int tint, int custom = -1) {
-        LinearGradientBrush b(r, color(tint_color(tint, custom)), color(0x223952), 45.f);
+    void small_drop(Graphics& g, RectF r, int tint, int custom = -1, bool nebula = false) {
+        if (nebula && nebula_icon->GetWidth()) {
+            const auto saved = g.Save();
+            GraphicsPath disc;
+            disc.AddEllipse(r);
+            g.SetClip(&disc, CombineModeIntersect);
+            g.DrawImage(nebula_icon.get(), r, 54, 6, 228, 228, UnitPixel);
+            g.Restore(saved);
+            return;
+        }
+        LinearGradientBrush b(r, color(tint_color(tint, custom, nebula)), color(0x223952), 45.f);
         g.FillEllipse(&b, r);
         Pen rim(color(0xe0f3ff, 190), 1.6f);
         g.DrawEllipse(&rim, r);
@@ -585,6 +634,7 @@ struct Editor {
 
         f.side = std::max(1, static_cast<int>(fit));
         f.progress = static_cast<float>(preview.progress());
+        f.nebula_time = static_cast<float>(flow.seconds);
         studio::set_diameters(f, surface.closed * factor, o * factor, &s, monitor.dpi * factor / 96.f);
         f.grid = preview_grid;
         studio::configure_icons(f, s, o * factor, monitor.dpi * factor / 96.f, desktop_size);
@@ -602,10 +652,6 @@ struct Editor {
         model.expanded = expanded;
         preview.set_expanded(expanded);
         last_tick = std::chrono::steady_clock::now();
-        if (preview.needs_frame())
-            pacer.start(window);
-        else
-            pacer.stop();
         invalidate();
     }
     void wheel_preview(POINT client, int delta) {
@@ -635,20 +681,23 @@ struct Editor {
         }
     }
     std::unique_ptr<Bitmap> cached_scene;
+    bool cached_nebula = false;
     void draw_preview(Graphics& g) {
         const RectF area(330, 48, 905, 893);
-        if (landscape) {
-            const float iw = static_cast<float>(landscape->GetWidth()),
-                        ih = static_cast<float>(landscape->GetHeight());
+        const bool cosmic = model.current().nebula && nebula_sky->GetWidth();
+        auto* sky = cosmic ? nebula_sky.get() : landscape.get();
+        if (sky) {
+            const float iw = static_cast<float>(sky->GetWidth()), ih = static_cast<float>(sky->GetHeight());
             const float scale = std::max(area.Width / iw, area.Height / ih);
             const float cw = area.Width / scale, ch = area.Height / scale;
             const int w = std::max(1, static_cast<int>(area.Width * sx + .5f));
             const int h = std::max(1, static_cast<int>(area.Height * sy + .5f));
-            if (!cached_scene || static_cast<int>(cached_scene->GetWidth()) != w ||
+            if (!cached_scene || cached_nebula != cosmic || static_cast<int>(cached_scene->GetWidth()) != w ||
                 static_cast<int>(cached_scene->GetHeight()) != h) {
+                cached_nebula = cosmic;
                 cached_scene = std::make_unique<Bitmap>(w, h, PixelFormat32bppPARGB);
                 Graphics layer(cached_scene.get());
-                layer.DrawImage(landscape.get(), RectF(0, 0, static_cast<float>(w), static_cast<float>(h)),
+                layer.DrawImage(sky, RectF(0, 0, static_cast<float>(w), static_cast<float>(h)),
                                 (iw - cw) / 2, (ih - ch) / 2, cw, ch, UnitPixel);
             }
             const auto background_state = g.Save();
@@ -692,7 +741,9 @@ struct Editor {
         }
     }
     bool sizing = false;
-    unsigned paints = 0;
+    bool full_repaint = true, preview_repaint = false;
+    int cache_width = 0, cache_height = 0;
+    unsigned paints = 0, preview_paints = 0;
     studio::ResizeCache cache;
     void display(HDC dc, int width, int height) {
         if (sizing && cache.copy(dc, width, height))
@@ -700,8 +751,22 @@ struct Editor {
         HDC buffer = cache.prepare(dc, width, height);
         {
             Graphics frame(buffer ? buffer : dc);
-            paint(frame, width, height);
+            if (buffer && preview_repaint && !full_repaint && width == cache_width &&
+                height == cache_height && !model.spaces.empty()) {
+                frame.SetSmoothingMode(SmoothingModeAntiAlias);
+                frame.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
+                frame.ScaleTransform(sx, sy);
+                frame.SetClip(RectF{330, 48, 905, 893});
+                const auto hit_count = hits.size();
+                draw_preview(frame);
+                hits.resize(hit_count);
+                ++preview_paints;
+            } else
+                paint(frame, width, height);
         }
+        cache_width = buffer ? width : 0;
+        cache_height = buffer ? height : 0;
+        full_repaint = preview_repaint = false;
         if (buffer)
             cache.copy(dc, width, height);
     }
@@ -737,7 +802,8 @@ struct Editor {
                 shape(g, {12, y, 306, 70}, color(0x363c48), 11);
                 shape(g, {12, y + 9, 5, 52}, blue, 3);
             }
-            small_drop(g, {36, y + 10, 50, 50}, model.spaces[i].tint, model.spaces[i].custom_rgb);
+            small_drop(g, {36, y + 10, 50, 50}, model.spaces[i].tint, model.spaces[i].custom_rgb,
+                       model.spaces[i].nebula);
             text(g, model.spaces[i].name, {98, y + 5, 174, 34}, 21);
             const auto phase = model.phase(i);
             const auto dot = phase == Phase::Draft      ? blue
@@ -781,7 +847,16 @@ struct Editor {
             return;
         }
         draw_preview(g);
-        text(g, studio::ui::drop(), {1268, 67, 360, 51}, 32, ink, true);
+        const bool nebula = model.current().nebula;
+        shape(g, {1268, 67, 379, 51}, color(0x303743), 12, color(0x485261));
+        for (int i = 0; i < 2; ++i) {
+            const RectF style{1273.f + i * 186, 72, 183, 41};
+            if (nebula == (i == 1))
+                shape(g, style, blue, 9);
+            text(g, i ? studio::ui::nebula() : studio::ui::drop(), style, 22,
+                 nebula == (i == 1) ? color(0x0b1624) : ink, true, StringAlignmentCenter);
+            hit(style, i ? NebulaStyle : DropStyle);
+        }
         const wchar_t* tabs[]{studio::ui::view(), studio::ui::motion(), studio::ui::shape(),
                               studio::ui::title()};
         for (int i = 0; i <= TabTitle - TabView; ++i) {
@@ -796,8 +871,8 @@ struct Editor {
                    1352.f + static_cast<float>(model.tab) * 96, 170.f);
         auto& s = model.current();
         if (model.tab == 0) {
-            text(g, studio::ui::tint(), {1270, 194, 350, 34}, 21);
-            const auto rgb = tint_color(s.tint, s.custom_rgb);
+            text(g, s.nebula ? studio::ui::nebula_tint() : studio::ui::tint(), {1270, 194, 350, 34}, 21);
+            const auto rgb = tint_color(s.tint, s.custom_rgb, s.nebula);
             wchar_t hex[12]{};
             swprintf_s(hex, L"#%06X", rgb);
             shape(g, {1270, 239, 239, 53}, color(0x333944), 10, color(0x4a515e));
@@ -816,13 +891,14 @@ struct Editor {
             size_slider(s.expanded_size, OpenSize, 421, studio::ui::open_size());
             slider(g, 513, studio::ui::transparency(), std::to_wstring(s.transparency) + L"%", Opacity,
                    static_cast<float>(s.transparency) / 100);
-            slider(g, 597, studio::ui::blur(), std::to_wstring(s.blur) + L" px", Blur,
+            slider(g, 597, s.nebula ? studio::ui::flow_strength() : studio::ui::blur(),
+                   std::to_wstring(s.blur) + (s.nebula ? L"" : L" px"), Blur,
                    static_cast<float>(s.blur) / 36);
-            text(g, studio::ui::ripple(), {1270, 691, 304, 47}, 21);
+            text(g, s.nebula ? studio::ui::inward_flow() : studio::ui::ripple(), {1270, 691, 304, 47}, 21);
             shape(g, {1587, 699, 60, 32}, s.ripple ? blue : color(0x515866), 16);
             SolidBrush b(ink);
             g.FillEllipse(&b, s.ripple ? 1622.f : 1592.f, 705.f, 20.f, 20.f);
-            hit({1580, 690, 74, 50}, Ripple);
+            hit({1270, 690, 384, 50}, Ripple);
             text(g, studio::ui::icons(), {1270, 753, 90, 52}, 19, ink);
             const RectF box{1360, 753, 287, 52};
             shape(g, box, color(0x343b47), 10, color(0x4a5362));
@@ -830,14 +906,18 @@ struct Editor {
             text(g, L"⌄", {1606, 749, 32, 52}, 22, blue, false, StringAlignmentCenter);
             hit(box, IconMenu);
         } else if (model.tab == TabMotion - TabView) {
-            text(g, studio::ui::water_motion(), {1270, 199, 377, 35}, 23, ink, true);
+            text(g, s.nebula ? studio::ui::nebula_motion() : studio::ui::water_motion(),
+                 {1270, 199, 377, 35}, 23, ink, true);
             slider(g, 270, studio::ui::duration(), std::to_wstring(s.duration) + studio::ui::ms(), Duration,
                    static_cast<float>(s.duration - 300) / 1300);
             text(g, studio::ui::hover_open(), {1270, 377, 377, 35}, 18, muted);
-            text(g, studio::ui::hover_close(), {1270, 414, 377, 35}, 18, muted);
-            text(g, studio::ui::idle(), {1270, 451, 377, 35}, 17, muted);
-            text(g, studio::ui::drag_top(), {1270, 509, 377, 33}, 18, ink);
-            text(g, studio::ui::drag_bottom(), {1270, 543, 377, 33}, 18, ink);
+            text(g, s.nebula ? studio::ui::space_hover_close() : studio::ui::hover_close(),
+                 {1270, 414, 377, 35}, 18, muted);
+            text(g, s.nebula ? studio::ui::nebula_idle() : studio::ui::idle(),
+                 {1270, 451, 377, 35}, 17, muted);
+            text(g, s.nebula ? studio::ui::star_drag() : studio::ui::drag_top(), {1270, 509, 377, 33}, 18, ink);
+            text(g, s.nebula ? studio::ui::collapsed_drag() : studio::ui::drag_bottom(),
+                 {1270, 543, 377, 33}, 18, ink);
             text(g, studio::ui::snap_grid(), {1270, 609, 312, 44}, 20, ink);
             shape(g, {1587, 615, 60, 32}, s.snap_to_grid ? blue : color(0x515866), 16);
             SolidBrush knob(ink);
@@ -852,9 +932,13 @@ struct Editor {
                 studio::paint_shape_presets(g, outline());
                 for (size_t i = 0; i < studio::shape_presets.size(); ++i)
                     hit(studio::shape_preset_bounds(i), ShapePresetFirst + static_cast<int>(i));
-                pad.paint(g, outline(), {1270, 450, 377, 248});
+                pad.paint(g, outline(), {1270, 450, 377, 248}, s.nebula);
                 text(g, studio::ui::auto_close(), {1270, 710, 377, 30}, 17, muted);
-                button(g, {1270, 756, 377, 49}, studio::ui::restore_drop(), ResetShape);
+                if (s.nebula) {
+                    button(g, {1270, 756, 224, 49}, studio::ui::infinity(), InfinityShape);
+                    button(g, {1505, 756, 142, 49}, studio::ui::reset(), ResetShape);
+                } else
+                    button(g, {1270, 756, 377, 49}, studio::ui::restore_drop(), ResetShape);
             } else
                 title_panel.paint(g, caption(), edit_open ? nullptr : &s.title_below);
         }
@@ -1125,7 +1209,7 @@ struct Editor {
             }
         } else if (id == Palette && !isolated) {
             auto& current = model.current();
-            const auto rgb = tint_color(current.tint, current.custom_rgb);
+            const auto rgb = tint_color(current.tint, current.custom_rgb, current.nebula);
             static COLORREF colors[16]{};
             CHOOSECOLORW dialog{sizeof(dialog)};
             dialog.hwndOwner = window;
@@ -1144,6 +1228,10 @@ struct Editor {
         } else if (id == ResetShape) {
             pad.cancel();
             outline() = {};
+            model.dirty = true;
+        } else if (id == InfinityShape && model.current().nebula) {
+            pad.cancel();
+            outline() = studio::Shape::infinity();
             model.dirty = true;
         } else if (id >= ShapePresetFirst &&
                    id < ShapePresetFirst + static_cast<int>(studio::shape_presets.size())) {
@@ -1219,6 +1307,13 @@ struct Editor {
             case Ripple:
                 model.current().ripple = !model.current().ripple;
                 model.dirty = true;
+                break;
+            case DropStyle:
+            case NebulaStyle:
+                if (model.current().nebula != (id == NebulaStyle)) {
+                    model.current().nebula = id == NebulaStyle;
+                    model.dirty = true;
+                }
                 break;
             case English:
             case Russian: {
@@ -1325,10 +1420,17 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+        e->sync_preview_pacer();
         if ((message == studio::animation_frame || wp == studio::animation_frame || wp == 1) &&
             e->pacer.active())
             e->tick();
         return 0;
+    case WM_SHOWWINDOW:
+        if (!wp)
+            e->pacer.stop();
+        else
+            PostMessageW(window, studio::animation_frame, 0, 0);
+        break;
     case studio::reload_message:
         if (!e->isolated) {
             bool loaded = false;
@@ -1356,6 +1458,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_ENTERSIZEMOVE:
         e->sizing = true;
+        e->sync_preview_pacer();
         return 0;
     case WM_EXITSIZEMOVE:
         e->sizing = false;
@@ -1669,6 +1772,92 @@ bool numeric_tests(Editor& e) {
     SendMessageW(e.numeric_edit, WM_KEYDOWN, VK_RETURN, 0);
     return !e.model.dirty;
 }
+bool nebula_tests(Editor& e) {
+    e.model = Model(studio::defaults());
+    e.edit_open = true;
+    e.simulating = false;
+    e.action(Expanded);
+    (void)e.advance_preview(2);
+    const auto drop = e.model.current();
+    e.action(NebulaStyle);
+    auto expected = drop;
+    expected.nebula = true;
+    if (e.model.current() != expected || e.model.phase(0) != Phase::Modified || !e.nebula_flow())
+        return false;
+    e.model.dirty = false;
+    e.flow.pending = 0;
+    const auto start = e.flow.seconds;
+    if (e.advance_preview(.01) || !e.advance_preview(.03) || e.flow.seconds <= start || e.model.dirty)
+        return false;
+    e.flow.seconds = 59.99;
+    (void)e.advance_preview(.04);
+    if (e.flow.seconds < 0 || e.flow.seconds >= .04 ||
+        e.preview_frame().nebula_time != static_cast<float>(e.flow.seconds))
+        return false;
+    const auto visible_time = e.flow.seconds;
+    e.sync_preview_pacer();
+    e.tick();
+    if (e.pacer.active() || e.flow.seconds != visible_time)
+        return false; // The isolated test window remains hidden.
+    e.action(Ripple);
+    const auto frozen = e.flow.seconds;
+    if (e.nebula_flow() || e.advance_preview(1) || e.flow.seconds != frozen)
+        return false;
+    e.action(Ripple);
+    e.model.current().blur = 0;
+    if (e.nebula_flow() || e.advance_preview(1) || e.flow.seconds != frozen)
+        return false;
+    e.model.current().blur = drop.blur;
+    e.action(Closed);
+    (void)e.advance_preview(2);
+    if (e.nebula_flow() || e.preview.needs_frame() || e.advance_preview(.1))
+        return false;
+    e.action(Simulate);
+    e.hover_preview({static_cast<LONG>(782 * e.sx), static_cast<LONG>(487 * e.sy)});
+    (void)e.advance_preview(2);
+    if (!e.nebula_flow())
+        return false;
+    e.action(TabShape);
+    e.action(Expanded);
+    (void)e.advance_preview(2);
+    e.action(InfinityShape);
+    const auto infinite = studio::Shape::infinity();
+    if (e.model.current().open_shape != infinite || e.model.current().closed_shape.custom())
+        return false;
+    e.action(Closed);
+    e.action(InfinityShape);
+    if (e.model.current().closed_shape != infinite || e.model.current().open_shape != infinite)
+        return false;
+    e.action(ResetShape);
+    if (e.model.current().closed_shape.custom() || e.model.current().open_shape != infinite)
+        return false;
+    e.action(Expanded);
+    e.action(ResetShape);
+    e.action(DropStyle);
+    if (e.model.current() != drop || e.nebula_flow())
+        return false;
+    e.action(NebulaStyle);
+    e.action(TabView);
+    (void)e.advance_preview(2);
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP image = CreateBitmap(1440, 776, 1, 32, nullptr);
+    const auto previous = SelectObject(dc, image);
+    e.display(dc, 1440, 776);
+    const auto full = e.paints, partial = e.preview_paints;
+    const auto hit_count = e.hits.size();
+    bool valid = e.action_at(1340, 90) == DropStyle && e.action_at(1530, 90) == NebulaStyle &&
+                 e.action_at(1370, 715) == Ripple;
+    e.invalidate_preview();
+    e.display(dc, 1440, 776);
+    valid = valid && e.paints == full && e.preview_paints == partial + 1 && e.hits.size() == hit_count;
+    e.action(TabShape);
+    e.display(dc, 1440, 776);
+    valid = valid && e.action_at(1360, 780) == InfinityShape && e.action_at(1570, 780) == ResetShape;
+    SelectObject(dc, previous);
+    DeleteObject(image);
+    DeleteDC(dc);
+    return valid;
+}
 bool tests(Editor& e) {
     {
         Model drafts(studio::defaults());
@@ -1693,7 +1882,7 @@ bool tests(Editor& e) {
         if (!drafts.remove() || !drafts.preserve_positions(applied) || drafts.spaces.size() != 4)
             return false;
     }
-    if (!numeric_tests(e))
+    if (!numeric_tests(e) || !nebula_tests(e))
         return false;
     e.model = Model(studio::defaults());
     e.model.tab = 0;
@@ -2097,6 +2286,30 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
         if (snapshot) {
             editor.model.spaces[1].blur += 1;
             editor.model.originals[2].id.clear();
+            if (argc > 3) {
+                const std::wstring style = argv[3];
+                if (style == L"nebula" || style == L"nebula-motion" || style == L"nebula-shape" ||
+                    style == L"nebula-rest" || style == L"infinity-rest" ||
+                    style == L"infinity") {
+                    editor.model.current().nebula = true;
+                    editor.flow.seconds = 10;
+                    if (style == L"nebula-motion")
+                        editor.model.tab = TabMotion - TabView;
+                    if (style == L"nebula-shape" || style == L"infinity")
+                        editor.model.tab = TabShape - TabView;
+                    if (style == L"infinity")
+                        editor.model.current().open_shape = studio::Shape::infinity();
+                    if (style == L"nebula-rest" || style == L"infinity-rest") {
+                        editor.model.expanded = editor.edit_open = false;
+                        if (style == L"infinity-rest") {
+                            editor.model.tab = TabShape - TabView;
+                            editor.model.current().closed_shape = studio::Shape::infinity();
+                        }
+                        editor.preview.set_expanded(false);
+                        (void)editor.preview.advance(studio::drop::Motion::Seconds(2));
+                    }
+                }
+            }
             if (argc > 3 && std::wstring(argv[3]) == L"motion")
                 editor.model.tab = TabMotion - TabView;
             if (argc > 3 && std::wstring(argv[3]) == L"shape")

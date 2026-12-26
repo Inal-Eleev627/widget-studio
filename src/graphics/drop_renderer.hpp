@@ -44,6 +44,7 @@ struct Frame {
     float content_zoom = 1.f;
     RECT caption{}; // Local pixels reserved below the collapsed shape.
     float caption_em = 0;
+    float nebula_time = 0; // Seconds of visible flow, independent of the opening transition.
     float position(float value) const { return (400.f + (value - 400.f) * content_zoom) * side / 800.f; }
 };
 struct SurfaceSize {

@@ -12,15 +12,16 @@ namespace studio {
 // All coordinates are editor logical coordinates. The editor owns capture and invalidation.
 class ShapePad {
 public:
-    void paint(Gdiplus::Graphics& graphics, const Shape& saved, Gdiplus::RectF area) {
+    void paint(Gdiplus::Graphics& graphics, const Shape& saved, Gdiplus::RectF area, bool nebula = false) {
         if (!valid_area(area)) {
             cancel();
             area_ = {};
             return;
         }
-        if (drawing_ && (area.X != area_.X || area.Y != area_.Y ||
+        if (drawing_ && (nebula != nebula_ || area.X != area_.X || area.Y != area_.Y ||
                          area.Width != area_.Width || area.Height != area_.Height))
             cancel();
+        nebula_ = nebula;
         area_ = area;
         const auto state = graphics.Save();
         graphics.SetClip(area, Gdiplus::CombineModeIntersect);
@@ -90,14 +91,14 @@ public:
             points_.resize(destination);
         }
         points_.push_back(point);
-        preview_ = Shape::from_points(points_);
+        preview_ = Shape::from_points(points_, nebula_);
     }
 
     // Return true only when a valid completed stroke changes the saved contour.
     bool finish(Shape& shape) {
         if (!drawing_)
             return false;
-        const auto candidate = Shape::from_points(points_);
+        const auto candidate = Shape::from_points(points_, nebula_);
         const bool changed = candidate && *candidate != shape;
         if (changed)
             shape = *candidate;
@@ -118,6 +119,7 @@ private:
     std::vector<ShapePoint> points_;
     std::optional<Shape> preview_;
     bool drawing_ = false;
+    bool nebula_ = false;
 
     static bool valid_area(const Gdiplus::RectF& area) {
         return std::isfinite(area.X) && std::isfinite(area.Y) && std::isfinite(area.Width) &&
@@ -133,6 +135,26 @@ private:
 
     static void draw_profile(Gdiplus::Graphics& graphics, const Shape& shape,
                              float center_x, float center_y, float radius, bool ghost) {
+        if (shape.custom() && !shape.stroke.empty()) {
+            std::vector<Gdiplus::PointF> points;
+            points.reserve(shape.stroke.size());
+            for (const auto point : shape.stroke)
+                points.emplace_back(center_x + radius * point.x, center_y + radius * point.y);
+            Gdiplus::GraphicsPath path;
+            path.AddPolygon(points.data(), static_cast<INT>(points.size()));
+            Gdiplus::Pen outline(Gdiplus::Color(static_cast<BYTE>(ghost ? 75 : 235), 140, 200, 255),
+                                 ghost ? 1.f : 2.4f);
+            outline.SetLineJoin(Gdiplus::LineJoinRound);
+            graphics.DrawPath(&outline, &path);
+            if (!ghost) {
+                Gdiplus::SolidBrush star(Gdiplus::Color(255, 255, 246, 223));
+                for (const auto point : shape.crossings()) {
+                    const float x = center_x + radius * point.x, y = center_y + radius * point.y;
+                    graphics.FillEllipse(&star, x - 3.f, y - 3.f, 6.f, 6.f);
+                }
+            }
+            return;
+        }
         std::array<Gdiplus::PointF, 128> points;
         const bool custom = shape.custom();
         for (size_t i = 0; i < points.size(); ++i) {

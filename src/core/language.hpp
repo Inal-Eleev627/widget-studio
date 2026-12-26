@@ -75,6 +75,19 @@ inline constexpr Text no_spaces{L"Пространств пока нет", L"No 
 inline constexpr Text create_drop{L"Создать каплю", L"Create a drop"};
 inline constexpr Text apply{L"Применить", L"Apply"};
 inline constexpr Text drop{L"Капля", L"Drop"};
+inline constexpr Text nebula{L"Туманность", L"Nebula"};
+inline constexpr Text nebula_tint{L"Оттенок туманности", L"Nebula tint"};
+inline constexpr Text inward_flow{L"Втягивание по краю", L"Inward edge flow"};
+inline constexpr Text star_drag{L"Потяните за звезду сверху, чтобы", L"Drag the star at the top"};
+inline constexpr Text flow_strength{L"Сила потока", L"Flow strength"};
+inline constexpr Text nebula_motion{L"Движение туманности", L"Nebula motion"};
+inline constexpr Text space_hover_close{L"Уход курсора сворачивает пространство.",
+                                        L"Move away to collapse the space."};
+inline constexpr Text nebula_idle{L"Поток работает только в раскрытом виде.",
+                                   L"Flow runs only while expanded."};
+inline constexpr Text collapsed_drag{L"переместить свёрнутое пространство.",
+                                     L"to move a collapsed space."};
+inline constexpr Text infinity{L"∞ Бесконечность", L"∞ Infinity"};
 inline constexpr Text view{L"Вид", L"Style"};
 inline constexpr Text motion{L"Движение", L"Motion"};
 inline constexpr Text shape{L"Форма", L"Shape"};
@@ -176,14 +189,14 @@ inline constexpr Text preference_error{L"Не удалось сохранить 
 inline constexpr Text help_body{
     L"Чтобы создать каплю из папки, щёлкните папку правой кнопкой и выберите преобразование в пространство. "
     L"В Windows 11 откройте «Показать дополнительные параметры».\n\n"
-    L"Правой кнопкой по воде откройте «Сортировка» или «Восстановить папку».\n\n"
+    L"Правой кнопкой по пространству откройте «Сортировка» или «Восстановить папку».\n\n"
     L"Щёлкните по числу, чтобы ввести значение. Enter подтверждает ввод, Esc отменяет.\n\nНаведите курсор на "
-    L"каплю и прокрутите колесо, чтобы увидеть остальные файлы.\nЗа пузырёк сверху можно переместить "
-    L"свёрнутую каплю.\n\nF2 — переименовать\nCtrl+D — дублировать\nDelete — удалить\nShift+F10 — меню "
+    L"пространство и прокрутите колесо, чтобы увидеть остальные файлы.\nДля переноса потяните за "
+    L"пузырёк у капли или за звезду у туманности.\n\nF2 — переименовать\nCtrl+D — дублировать\nDelete — удалить\nShift+F10 — меню "
     L"пространства\nCtrl+S — применить изменения",
     L"Right-click a folder in Explorer to convert it to a space. On Windows 11, choose Show more options.\n\n"
-    L"Right-click the water for Sort by or Restore folder.\n\n"
-    L"Click a number to enter a value. Press Enter to confirm or Esc to cancel.\n\nHover over the drop and "
-    L"use the mouse wheel to see more files.\nDrag the bubble at the top to move a collapsed drop.\n\nF2 — "
+    L"Right-click the space for Sort by or Restore folder.\n\n"
+    L"Click a number to enter a value. Press Enter to confirm or Esc to cancel.\n\nHover over the space and "
+    L"use the mouse wheel to see more files.\nDrag the bubble on a drop or the star on a nebula to move it.\n\nF2 — "
     L"Rename\nCtrl+D — Duplicate\nDelete — Remove\nShift+F10 — Space menu\nCtrl+S — Apply changes"};
 } // namespace studio::ui

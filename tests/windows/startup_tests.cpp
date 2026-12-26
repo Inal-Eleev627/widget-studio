@@ -117,6 +117,11 @@ int check(const fs::path& editor, const fs::path& legacy) {
         return 8;
     fs::copy_file(editor.parent_path() / L"WidgetRuntime.exe", incomplete / L"WidgetRuntime.exe",
                   fs::copy_options::overwrite_existing);
+    fs::remove(incomplete / L"assets" / L"nebula-rest.png");
+    if (!launch_and_exit(incomplete / L"WidgetStudio.exe", true) || !oldEditor.running() ||
+        !oldRuntime.running())
+        return 10;
+    fs::copy_file(editor.parent_path() / L"assets" / L"nebula-rest.png", incomplete / L"assets" / L"nebula-rest.png");
     fs::remove(incomplete / L"assets" / L"water.lut");
     if (!launch_and_exit(incomplete / L"WidgetStudio.exe", true) || !oldEditor.running() ||
         !oldRuntime.running())

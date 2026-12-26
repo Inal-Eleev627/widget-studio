@@ -468,6 +468,7 @@ Spaces load_spaces(const std::filesystem::path& input, bool* loaded, const LoadO
             space.open_title = TitleStyle::decode(profile.read(group, L"openTitle"), TitleStyle{});
             space.title_below = profile.read(group, L"titleBelow") == L"1";
             space.snap_to_grid = profile.read(group, L"snapToGrid") == L"1";
+            space.nebula = profile.read(group, L"nebula") == L"1";
             space.id = profile.read(group, L"id");
             if (space.id.empty())
                 space.id = L"legacy-" + std::to_wstring(i);
@@ -559,6 +560,7 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
             out.number(L"transparency", s.transparency);
             out.number(L"blur", s.blur);
             out.number(L"duration", s.duration);
+            out.number(L"nebula", s.nebula);
             out.number(L"ripple", s.ripple);
             out.number(L"visible", s.visible);
             out.number(L"items", static_cast<int>(links.size()));
