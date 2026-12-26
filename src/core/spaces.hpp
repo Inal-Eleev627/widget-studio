@@ -1,7 +1,7 @@
 #pragma once
 #include "language.hpp"
 #include "title_style.hpp"
-#include "shape.hpp"
+#include "nebula_presets.hpp"
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -41,6 +41,20 @@ struct SpaceSettings {
     int duration = 840;    // 300..1600 ms
     SpaceStyle style = SpaceStyle::Drop;
     bool cosmic() const { return style != SpaceStyle::Drop; }
+    bool supports_shape() const { return style == SpaceStyle::Drop || style == SpaceStyle::Nebula; }
+    NebulaPreset closed_nebula = NebulaPreset::Classic, open_nebula = NebulaPreset::Classic;
+    const Shape& effective_shape(const Shape& saved, NebulaPreset preset) const {
+        static const Shape builtin;
+        if (style == SpaceStyle::Nebula && preset != NebulaPreset::Classic)
+            return nebula_outline(preset);
+        return supports_shape() ? saved : builtin;
+    }
+    const Shape& effective_closed_shape() const {
+        return effective_shape(closed_shape, closed_nebula);
+    }
+    const Shape& effective_open_shape() const {
+        return effective_shape(open_shape, open_nebula);
+    }
     bool ripple = true;
     bool visible = true;
     std::wstring id = new_space_id();

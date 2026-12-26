@@ -1,4 +1,4 @@
-add_library(studio_core STATIC spaces.cpp spaces.hpp language.cpp language.hpp title_style.hpp shape.hpp shape_presets.hpp diameters.hpp shell_ops.cpp shell_ops.hpp folder_drop.cpp folder_drop.hpp)
+add_library(studio_core STATIC spaces.cpp spaces.hpp language.cpp language.hpp title_style.hpp shape.hpp shape_presets.hpp nebula_presets.hpp nebula_profiles.hpp diameters.hpp shell_ops.cpp shell_ops.hpp folder_drop.cpp folder_drop.hpp)
 target_sources(studio_core PRIVATE desktop_folder.hpp desktop_folder.cpp desktop_grid.hpp sort_items.cpp profile.hpp folder_index.hpp)
 source_group("Windows Shell" FILES shell_ops.cpp shell_ops.hpp folder_drop.cpp folder_drop.hpp)
 target_include_directories(studio_core PUBLIC ..)

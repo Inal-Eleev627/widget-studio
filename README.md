@@ -55,11 +55,11 @@ Studio creates a directory for each space and reads its contents from disk. Chan
 
 Select a space and open the list at the top of the right panel. Choose **Drop**, **Nebula**, **Nova** or **Eclipse**. Click **Apply** to update the desktop.
 
-When expanded, **Nova** shimmers along its rim and energy arcs. **Eclipse** has a shimmering rim and a flare that slowly brightens and fades over six seconds. Adjust **Shimmer strength** or disable motion under **Style**. See [visual verification](docs/design/solar.md).
+When expanded, **Nova** grows and fades entire plasma loops in different sectors of the rim. **Eclipse** moves its golden filaments while its flare slowly brightens and fades over six seconds. Both have a fixed silhouette. The **Shape** tab and your saved outlines return when you switch back to Drop or Nebula. Adjust **Shimmer strength** or disable motion under **Style**. See [visual verification](docs/design/solar.md).
 
 For **Nebula**, under **Style**, adjust **Flow strength** or switch **Inward edge flow** off. Filaments travel inward across the luminous band for about 16% of the local radius. The outer halo and center stay still. Drag the small star at the top to move a collapsed nebula.
 
-Under **Shape**, choose **Collapsed** or **Expanded**. Select **∞ Infinity** or draw a crossing path to create a bright knot at each intersection. Use **Simulate** to preview it, then **Apply** to update the desktop. Spaces without a saved style start as drops. Styles share the blur/strength slider value and motion switch.
+Under **Shape**, choose **Collapsed** or **Expanded**. Each state has its own [gallery](docs/design/nebula-gallery.md) with Classic, Butterfly, Helix, Cat’s Eye, Hourglass and Crab. Select **∞ Infinity** or draw a crossing path to create a bright knot at each intersection. Use **Simulate** to preview it, then **Apply** to update the desktop. Spaces without a saved style start as drops. Styles share the blur/strength slider value and motion switch.
 
 ## Customize a drop
 

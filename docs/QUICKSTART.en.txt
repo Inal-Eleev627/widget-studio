@@ -1,11 +1,17 @@
-Widget Studio 0.7.6  /  Windows x64
+Widget Studio 0.7.8  /  Windows x64
 
 Choose a style
 
 Select a space and open the list at the top right. Choose Drop, Nebula,
-Nova or Eclipse and click Apply. When expanded, Nova shimmers along the rim
-and energy arcs. Eclipse has a shimmering rim and a slow pulse of light.
+Nova or Eclipse and click Apply. In expanded view, Nova's energy loops
+rise and fade in different places. Golden threads move around Eclipse as the flare
+pulses. Both have fixed shapes. Switch back to Drop or Nebula to edit
+your saved outlines under Shape.
 Use Shimmer strength under Style to adjust the intensity.
+
+For Nebula, open Shape and choose Classic, Butterfly, Helix, Cat's Eye,
+Hourglass or Crab separately for Collapsed and Expanded. You can also
+draw a custom outline or choose Infinity. Click Apply.
 
 Turn a folder into a drop
 

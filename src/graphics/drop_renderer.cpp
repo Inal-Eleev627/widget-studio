@@ -8,6 +8,7 @@
 #include "nebula_contour.hpp"
 #include "solar_contour.hpp"
 #include <list>
+#include <type_traits>
 #include <d3d11.h>
 #include <dcomp.h>
 #include <d2d1_1.h>
@@ -30,6 +31,7 @@
 #include "drop_ps.h"
 #include "drop_nebula.h"
 #include "drop_solar.h"
+#include "drop_solarBake.h"
 
 using Microsoft::WRL::ComPtr;
 namespace studio {
@@ -219,6 +221,7 @@ struct Renderer::Impl {
     ComPtr<ID3D11VertexShader> vertex;
     ComPtr<ID3D11PixelShader> pixel, nebula, solar;
     ComPtr<ID3D11ShaderResourceView> nova_map, eclipse_map;
+    std::array<ComPtr<ID3D11ShaderResourceView>, nebula_profiles.size()> gallery;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11ShaderResourceView> lut, scene, cloud, core, emission;
@@ -331,12 +334,33 @@ struct Renderer::Impl {
         auto& map = eclipse ? eclipse_map : nova_map;
         if (!map) {
             const auto img = read(assets() / (eclipse ? L"eclipse.png" : L"nova.png"), 1536);
-            map = texture(img.w, img.h, DXGI_FORMAT_B8G8R8A8_UNORM, img.pixels.data(), img.w * 4);
+            auto plate = texture(img.w, img.h, DXGI_FORMAT_B8G8R8A8_UNORM, img.pixels.data(), img.w * 4);
+            // Cache both states in one premultiplied atlas. The gallery and temporary
+            // render target view are released after a single GPU pass, without readback.
+            D3D11_TEXTURE2D_DESC cfg{};
+            cfg.Width = 1536;
+            cfg.Height = 1088;
+            cfg.MipLevels = cfg.ArraySize = cfg.SampleDesc.Count = 1;
+            cfg.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            cfg.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            ComPtr<ID3D11Texture2D> atlas;
+            ComPtr<ID3D11RenderTargetView> output;
+            ComPtr<ID3D11PixelShader> bake;
+            require(device->CreateTexture2D(&cfg, nullptr, &atlas));
+            require(device->CreateRenderTargetView(atlas.Get(), nullptr, &output));
+            require(device->CreatePixelShader(drop_solarBake, sizeof(drop_solarBake), nullptr, &bake));
+            Params data{};
+            data.mapping.w = eclipse ? 1.f : 0.f;
+            ID3D11ShaderResourceView* inputs[]{nullptr, plate.Get()};
+            pass(data, bake.Get(), output.Get(), cfg.Width, cfg.Height, inputs, ARRAYSIZE(inputs));
+            require(device->CreateShaderResourceView(atlas.Get(), nullptr, &map));
         }
         return map.Get();
     }
-    void prepare_nebula() {
-        if (nebula)
+    void prepare_nebula(bool classic) {
+        if (!nebula)
+            require(device->CreatePixelShader(drop_nebula, sizeof(drop_nebula), nullptr, &nebula));
+        if (!classic || core)
             return;
         auto map = [&](const wchar_t* name, UINT size) {
             const auto img = read(assets() / name, size);
@@ -345,7 +369,18 @@ struct Renderer::Impl {
         cloud = map(L"nebula.png", 1536);
         emission = map(L"nebula-emission.png", 1536);
         core = map(L"nebula-rest.png", 640);
-        require(device->CreatePixelShader(drop_nebula, sizeof(drop_nebula), nullptr, &nebula));
+    }
+    ID3D11ShaderResourceView* nebula_map(NebulaPreset preset, const Shape& shape) {
+        if (preset == NebulaPreset::Classic)
+            return stroke_map(shape);
+        auto index = static_cast<size_t>(preset);
+        auto& resource = gallery.at(index - 1);
+        if (!resource) {
+            const auto file = std::wstring(L"nebula-") + nebula_preset_ids[index] + L".png";
+            const auto img = read(assets() / file, 1254);
+            resource = texture(img.w, img.h, DXGI_FORMAT_B8G8R8A8_UNORM, img.pixels.data(), img.w * 4);
+        }
+        return resource.Get();
     }
     ID3D11ShaderResourceView* stroke_map(const Shape& shape) {
         if (shape.stroke.empty())
@@ -435,12 +470,29 @@ struct Renderer::Impl {
             colors[48 * 128 + i].w = water::open[i];
             colors[128 + i].w = studio::nebula::rest[i];
             colors[49 * 128 + i].w = studio::nebula::open[i];
+            // The first two LUT rows are reserved for the original contours.
+            for (size_t j = 0; j < nebula_profiles.size(); ++j) {
+                colors[(2 + j) * 128 + i].w = nebula_profiles[j].edge[i] / 627.f;
+                colors[(7 + j) * 128 + i].w = nebula_profiles[j].band[i] * .01f;
+            }
             colors[50 * 128 + i].w = studio::nebula::band_percent[i] * .01f;
             colors[51 * 128 + i].w = studio::solar::boundary(SpaceStyle::Nova, false, i);
             colors[52 * 128 + i].w = studio::solar::boundary(SpaceStyle::Nova, true, i);
             colors[53 * 128 + i].w = studio::solar::boundary(SpaceStyle::Eclipse, false, i);
             colors[54 * 128 + i].w = studio::solar::boundary(SpaceStyle::Eclipse, true, i);
         }
+        // Cyclic random field for independent bends along the circumference.
+        // Tile 32 angular knots across the spare alpha channel. Duplicate
+        // the first row at the time seam for linear filtering on both axes.
+        unsigned seed = 0xa39e1u;
+        for (int row = 55; row < 95; ++row)
+            for (int i = 0; i < 128; ++i) {
+                seed = seed * 1664525u + 1013904223u;
+                colors[row * 128 + i].w = i < 32 ? float(seed >> 16) / 32767.5f - 1.f
+                                                 : colors[row * 128 + (i % 32)].w;
+            }
+        for (int i = 0; i < 128; ++i)
+            colors[95 * 128 + i].w = colors[55 * 128 + i].w;
         lut = texture(128, 96, DXGI_FORMAT_R32G32B32A32_FLOAT, colors.get(), 128 * sizeof(Vec4));
         ComPtr<IDXGIDevice> dxgi;
         require(device.As(&dxgi));
@@ -768,6 +820,30 @@ struct Renderer::Impl {
         }
         require(canvas->EndDraw());
     }
+    // Each angular sector launches independent prominences. New seeds are
+    // selected only while dark. Integer cycle counts close the 60-second loop.
+    static void nova_waves(Params& values, float seconds) {
+        for (unsigned i = 0; i < 8; ++i) {
+            const unsigned cycles = 7 + (i * 3) % 5;
+            const float clock = (seconds / 60.f) * cycles + .381966f * i + .13f;
+            const unsigned cycle = static_cast<unsigned>(clock);
+            const float age = clock - cycle;
+            unsigned seed = (i + 1) * 73856093u ^ (cycle % cycles + 1) * 19349663u;
+            auto random = [&] {
+                seed = seed * 1664525u + 1013904223u;
+                return float(seed >> 8) / 16777216.f;
+            };
+            const float life = age / (.56f + .29f * random());
+            const float fade = smooth(.02f, .29f, life) * (1 - smooth(.58f, 1, life));
+            const float rise = smooth(0, .66f, life);
+            const float offset = .19f * (random() - .5f) + .08f * (rise - .5f);
+            const float width = (.34f + .115f * random()) * (.78f + .22f * rise);
+            const float height = (.17f + .14f * random()) * (.24f + .76f * rise);
+            auto& loop = values.lights[i];
+            loop.box = {offset, 1.f / width, 1.f / height, fade};
+            loop.shade = {random(), random() > .5f ? 1.f : -1.f, .12f * (random() - .5f), rise};
+        }
+    }
     Params params(const Space& s, const Frame& f) {
         Params values{};
         const float u = f.progress, m = 800.f / side;
@@ -799,9 +875,21 @@ struct Renderer::Impl {
                 const auto grip = anchor_point(f);
                 values.pointer = {grip.x + .5f, grip.y + .5f, anchor_size(f), m / f.zoom};
             }
-            values.mapping = {s.closed_shape.stroke.empty() ? 0.f : 1.f,
-                              s.open_shape.stroke.empty() ? 0.f : 1.f,
-                              s.closed_shape.custom() ? 1.f : 0.f, s.style == SpaceStyle::Eclipse ? 1.f : 0.f};
+            if (s.style != SpaceStyle::Nebula) {
+                if (s.style == SpaceStyle::Nova && values.state.w > 0 && u > .06f)
+                    nova_waves(values, f.nebula_time);
+                const float t = f.nebula_time * 1.04719755f;
+                values.mapping = {0, 0, s.style == SpaceStyle::Eclipse && values.state.w > 0
+                                           ? .24f * std::sin(t) + .04f * std::sin(2 * t) : 0.f,
+                                  s.style == SpaceStyle::Eclipse ? 1.f : 0.f};
+                return values;
+            }
+            auto field = [](NebulaPreset preset, const Shape& shape) {
+                return preset == NebulaPreset::Classic ? (shape.stroke.empty() ? 0.f : 1.f)
+                                                        : -float(static_cast<int>(preset));
+            };
+            values.mapping = {field(s.closed_nebula, s.closed_shape), field(s.open_nebula, s.open_shape),
+                              s.closed_shape.custom() ? 1.f : 0.f, 0.f};
             return values;
         }
         values.mapping = {.22f, 0, .56f, 1};
@@ -836,35 +924,40 @@ struct Renderer::Impl {
         }
         return values;
     }
+    void pass(const Params& data, ID3D11PixelShader* shader, ID3D11RenderTargetView* output,
+              UINT width, UINT height, ID3D11ShaderResourceView** textures, UINT count) {
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        require(context->Map(constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
+        std::memcpy(mapped.pData, &data, sizeof(data));
+        context->Unmap(constants.Get(), 0);
+        const D3D11_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
+        context->RSSetViewports(1, &viewport);
+        context->OMSetRenderTargets(1, &output, nullptr);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(vertex.Get(), nullptr, 0);
+        context->PSSetShader(shader, nullptr, 0);
+        context->PSSetSamplers(0, 1, sampler.GetAddressOf());
+        context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
+        context->PSSetShaderResources(0, count, textures);
+        context->Draw(3, 0);
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+    }
     void paint(const Space& s, const Frame& f) {
         resize(f.side);
         const bool mist = s.style == SpaceStyle::Nebula;
         const bool star = s.cosmic() && !mist;
         if (mist)
-            prepare_nebula();
+            prepare_nebula((f.progress < 1 && s.closed_nebula == NebulaPreset::Classic) ||
+                           (f.progress > 0 && s.open_nebula == NebulaPreset::Classic));
         else if (!star)
             background(f.backdrop.right > f.backdrop.left);
         auto* material = star ? solar_map(s.style) : mist ? cloud.Get() : scene.Get();
-        const auto data = params(s, f);
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        require(context->Map(constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
-        std::memcpy(mapped.pData, &data, sizeof(data));
-        context->Unmap(constants.Get(), 0);
-        const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(side), static_cast<float>(side), 0, 1};
-        context->RSSetViewports(1, &viewport);
-        context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context->VSSetShader(vertex.Get(), nullptr, 0);
-        context->PSSetShader(star ? solar.Get() : mist ? nebula.Get() : pixel.Get(), nullptr, 0);
-        context->PSSetSamplers(0, 1, sampler.GetAddressOf());
-        context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
         ID3D11ShaderResourceView* textures[] = {lut.Get(), material, mist ? core.Get() : nullptr,
-                                               mist && f.progress < 1 ? stroke_map(s.closed_shape) : nullptr,
-                                               mist && f.progress > 0 ? stroke_map(s.open_shape) : nullptr,
+                                               mist && f.progress < 1 ? nebula_map(s.closed_nebula, s.closed_shape) : nullptr,
+                                               mist && f.progress > 0 ? nebula_map(s.open_nebula, s.open_shape) : nullptr,
                                                mist ? emission.Get() : nullptr};
-        context->PSSetShaderResources(0, ARRAYSIZE(textures), textures);
-        context->Draw(3, 0);
-        context->OMSetRenderTargets(0, nullptr, nullptr);
+        pass(params(s, f), star ? solar.Get() : mist ? nebula.Get() : pixel.Get(), view.Get(),
+             side, side, textures, ARRAYSIZE(textures));
         content(s, f);
     }
     void present(HWND window, const Space& s, const Frame& f) {
@@ -962,6 +1055,12 @@ struct Renderer::Impl {
         layer.spread = spread;
         layer.caption = caption_bounds;
     }
+    struct DeleteBitmap {
+        void operator()(HBITMAP bitmap) const { DeleteObject(bitmap); }
+    };
+    std::unique_ptr<std::remove_pointer_t<HBITMAP>, DeleteBitmap> scratch;
+    void* bits = nullptr;
+    int scratch_side = 0;
     HBITMAP draw(const Space& s, const Frame& f) {
         paint(s, f);
         if (!stage) {
@@ -972,20 +1071,26 @@ struct Renderer::Impl {
             cfg.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
             require(device->CreateTexture2D(&cfg, nullptr, &stage));
         }
+        if (!scratch || scratch_side != side) {
+            BITMAPINFO b{};
+            b.bmiHeader = {sizeof(BITMAPINFOHEADER), side, -side, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+            scratch.reset(CreateDIBSection(nullptr, &b, DIB_RGB_COLORS, &bits, nullptr, 0));
+            if (!scratch)
+                return nullptr;
+            scratch_side = side;
+        }
         D3D11_MAPPED_SUBRESOURCE mapped{};
         context->CopyResource(stage.Get(), target.Get());
         require(context->Map(stage.Get(), 0, D3D11_MAP_READ, 0, &mapped));
-        BITMAPINFO b{};
-        b.bmiHeader = {sizeof(BITMAPINFOHEADER), side, -side, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
-        void* dst = nullptr;
-        HBITMAP result = CreateDIBSection(nullptr, &b, DIB_RGB_COLORS, &dst, nullptr, 0);
-        if (result) {
+        const UINT stride = side * 4;
+        if (mapped.RowPitch == stride)
+            std::memcpy(bits, mapped.pData, size_t(stride) * side);
+        else
             for (int y = 0; y < side; ++y)
-                std::memcpy(static_cast<BYTE*>(dst) + y * side * 4,
-                            static_cast<BYTE*>(mapped.pData) + y * mapped.RowPitch, side * 4);
-        }
+                std::memcpy(static_cast<BYTE*>(bits) + y * stride,
+                            static_cast<BYTE*>(mapped.pData) + y * mapped.RowPitch, stride);
         context->Unmap(stage.Get(), 0);
-        return result;
+        return scratch.get();
     }
 };
 
@@ -1012,6 +1117,7 @@ void Renderer::detach(HWND window) {
             p->view.Reset();
             p->target.Reset();
             p->stage.Reset();
+            p->scratch.reset();
             p->side = 0;
         }
     }
@@ -1039,6 +1145,9 @@ void Renderer::reset_background() {
     }
 }
 HBITMAP Renderer::draw(const Space& s, const Frame& f) {
+    return draw_transient(s, f) ? p->scratch.release() : nullptr;
+}
+HBITMAP Renderer::draw_transient(const Space& s, const Frame& f) {
     if (f.side <= 0 || f.side > 8192)
         return nullptr;
     for (int attempt = 0; attempt < 2; ++attempt) {

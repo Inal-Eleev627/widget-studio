@@ -1,10 +1,13 @@
 #include "platform/frame_pacer.hpp"
 #include <cstdio>
+#include "widgets/nebula/flow.hpp"
 
 namespace {
 struct State {
     studio::FramePacer pacer;
     unsigned frames = 0;
+    bool settled = false;
+    ULONGLONG first = 0, last = 0;
 };
 LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_NCCREATE)
@@ -15,8 +18,13 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                   (message == WM_TIMER && wp == studio::animation_frame))) {
         if (state->pacer.active()) {
             ++state->frames;
-            if (state->frames >= 3)
+            if (state->frames == 1)
+                state->first = GetTickCount64();
+            state->last = GetTickCount64();
+            if (state->frames >= (state->settled ? 7u : 3u))
                 state->pacer.stop();
+            else if (state->settled)
+                state->pacer.schedule(studio::nebula::Flow{}.due(std::chrono::steady_clock::now()));
             else
                 state->pacer.schedule();
         }
@@ -67,6 +75,23 @@ int main() {
     pump(500);
     if (first.frames || second.frames != 3 || second.pacer.active())
         return 6;
+    first.frames = 0;
+    first.settled = true;
+    if (!first.pacer.start(a))
+        return 7;
+    pump(600);
+    if (first.frames != 7 || first.last - first.first < 180 || first.pacer.active())
+        return 8;
+    first.frames = 0;
+    first.settled = false;
+    if (!first.pacer.start(a))
+        return 9;
+    first.pacer.schedule(std::chrono::steady_clock::now() + std::chrono::seconds(2));
+    if (!first.pacer.resume_transition())
+        return 10;
+    pump(500);
+    if (first.frames != 3 || first.pacer.active())
+        return 11;
     DestroyWindow(a);
     DestroyWindow(b);
     std::puts("Frame pacing wakes, stops, restarts and isolates hidden windows.");

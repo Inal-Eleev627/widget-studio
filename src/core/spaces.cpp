@@ -140,6 +140,12 @@ bool valid_id(const std::wstring& id) {
            id.find_first_not_of(L"0123456789abcdefghijklmnopqrstuvwxyz-") == std::wstring::npos;
 }
 constexpr std::array style_names{L"drop", L"nebula", L"nova", L"eclipse"};
+NebulaPreset read_nebula_preset(const std::wstring& id) {
+    const auto found = std::find(nebula_preset_ids.begin(), nebula_preset_ids.end(), id);
+    return found == nebula_preset_ids.end()
+               ? NebulaPreset::Classic
+               : static_cast<NebulaPreset>(found - nebula_preset_ids.begin());
+}
 bool valid(const Spaces& spaces) {
     if (!std::in_range<int>(spaces.size()))
         return false;
@@ -150,6 +156,9 @@ bool valid(const Spaces& spaces) {
         if (space.icon_mode < IconMode::Desktop || space.icon_mode > IconMode::Adaptive)
             return false;
         if (space.style < SpaceStyle::Drop || space.style > SpaceStyle::Eclipse)
+            return false;
+        if (space.closed_nebula < NebulaPreset::Classic || space.closed_nebula > NebulaPreset::Crab ||
+            space.open_nebula < NebulaPreset::Classic || space.open_nebula > NebulaPreset::Crab)
             return false;
         if (space.sort_by < SortBy::Manual || space.sort_by > SortBy::Modified ||
             (!space.storage_volume.empty() &&
@@ -466,6 +475,8 @@ Spaces load_spaces(const std::filesystem::path& input, bool* loaded, const LoadO
             }
             space.closed_shape = Shape::decode(profile.read(group, L"closedShape"));
             space.open_shape = Shape::decode(profile.read(group, L"openShape"));
+            space.closed_nebula = read_nebula_preset(profile.read(group, L"closedNebula"));
+            space.open_nebula = read_nebula_preset(profile.read(group, L"openNebula"));
             space.closed_title =
                 TitleStyle::decode(profile.read(group, L"closedTitle"), TitleStyle::closed());
             space.open_title = TitleStyle::decode(profile.read(group, L"openTitle"), TitleStyle{});
@@ -560,6 +571,8 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
             out.number(L"size", s.size);
             out.text(L"closedShape", s.closed_shape.encode());
             out.text(L"openShape", s.open_shape.encode());
+            out.text(L"closedNebula", nebula_preset_ids[static_cast<std::size_t>(s.closed_nebula)]);
+            out.text(L"openNebula", nebula_preset_ids[static_cast<std::size_t>(s.open_nebula)]);
             out.text(L"closedTitle", s.closed_title.encode());
             out.text(L"openTitle", s.open_title.encode());
             out.number(L"titleBelow", s.title_below);

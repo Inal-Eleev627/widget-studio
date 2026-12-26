@@ -97,27 +97,36 @@ void FramePacer::refresh() {
     rate_ = refresh_rate(monitor_);
     cadence_.reset(seconds(), rate_);
 }
-void FramePacer::schedule() {
+bool FramePacer::resume_transition() {
+    if (active_ && delayed_) {
+        // Cancel the slower material deadline, including an already posted wake-up.
+        stop();
+        return start(window_);
+    }
+    return false;
+}
+void FramePacer::schedule(std::chrono::steady_clock::time_point earliest) {
     if (!active_)
         return;
     if (monitor_ != MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST))
         refresh();
     else
         cadence_.advance(seconds());
-    arm();
+    arm(std::chrono::duration<double>(earliest.time_since_epoch()).count());
 }
-void FramePacer::arm() {
-    if (fallback_) {
-        active_ = SetTimer(window_, animation_frame, 16, nullptr) != 0;
-        return;
-    }
-    LARGE_INTEGER due{};
-    due.QuadPart = -std::max<LONGLONG>(1, static_cast<LONGLONG>((cadence_.next() - seconds()) * 1e7));
-    if (!SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE)) {
+void FramePacer::arm(double earliest) {
+    delayed_ = earliest > cadence_.next();
+    const double wait = std::max(cadence_.next(), earliest) - seconds();
+    if (!fallback_) {
+        LARGE_INTEGER due{};
+        due.QuadPart = -std::max<LONGLONG>(1, static_cast<LONGLONG>(wait * 1e7));
+        if (SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE)) {
+            SetThreadpoolWait(wait_, timer_, nullptr);
+            return;
+        }
         fallback_ = true;
-        active_ = SetTimer(window_, animation_frame, 16, nullptr) != 0;
-        return;
     }
-    SetThreadpoolWait(wait_, timer_, nullptr);
+    const auto ms = delayed_ ? static_cast<UINT>(std::max(1., std::ceil(wait * 1000))) : 16u;
+    active_ = SetTimer(window_, animation_frame, ms, nullptr) != 0;
 }
 } // namespace studio

@@ -257,6 +257,7 @@ bool IconPlan::fits(const IconGrid& g, ShapePoint center) const {
 
 void prepare_grid(IconGrid& grid, const Space& space, float open_pixels, float pixels_per_dip,
                   int desktop_size) {
+    const auto& shape = space.effective_open_shape();
     const int count = static_cast<int>(space.items.size());
     const int dip = space.icon_mode == IconMode::Adaptive ? 0
                     : space.icon_mode == IconMode::Small  ? 32
@@ -265,14 +266,14 @@ void prepare_grid(IconGrid& grid, const Space& space, float open_pixels, float p
                                                           : std::clamp(desktop_size, 1, 512);
     const float unit = 768.f / std::max(1.f, std::round(open_pixels / pixels_per_dip * 256.f) / 256.f);
     if (const auto& p = grid.plan; p && p->unit == unit && p->dip == dip && p->count == count &&
-                                   p->shape == space.open_shape && p->style == space.open_title &&
+                                   p->shape == shape && p->style == space.open_title &&
                                    p->material == space.style && p->name == space.name)
         return;
     auto plan = std::make_shared<IconPlan>();
     plan->unit = unit;
     plan->dip = dip;
     plan->count = count;
-    plan->shape = space.open_shape;
+    plan->shape = shape;
     plan->material = space.style;
     plan->style = space.open_title;
     plan->name = space.name;
@@ -296,11 +297,13 @@ void prepare_grid(IconGrid& grid, const Space& space, float open_pixels, float p
         metrics(scale);
         return pack(outline, g, title);
     };
-    const int goal = dip ? 1 : std::clamp(count, 1, 36);
+    const bool named = space.style == SpaceStyle::Nebula && space.open_nebula != NebulaPreset::Classic;
+    const int goal = named && space.icon_mode == IconMode::Desktop ? std::clamp(count, 1, 6)
+                      : dip ? 1 : std::clamp(count, 1, 36);
     auto rows = build(1);
     // Keep the default collection clear of the two bright diagonal lobes.
     // Explicit icon sizes and hand-drawn shapes still use the full packing algorithm.
-    if (space.cosmic() && !space.open_shape.custom() && space.icon_mode == IconMode::Desktop &&
+    if (space.cosmic() && (named || !shape.custom()) && space.icon_mode == IconMode::Desktop &&
         count > 0 && rows.slots.size() <= 6) {
         const auto original = g;
         const int visible = std::min(count, 6);

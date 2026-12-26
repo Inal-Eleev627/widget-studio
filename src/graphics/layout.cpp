@@ -55,7 +55,7 @@ static bool fits(const Frame& f, const Space& space, const std::vector<ShapePoin
     if (g.plan)
         return g.plan->fits(g, p);
     // Unconfigured frames retain the original artwork's coordinate system.
-    const auto& shape = space.open_shape;
+    const auto& shape = space.effective_open_shape();
     const bool custom = shape.custom();
     const float inset = custom ? *std::min_element(shape.radii.begin(), shape.radii.end()) : 1.f;
     for (int a : {-1, 0, 1})
@@ -248,11 +248,13 @@ void set_diameters(Frame& f, float closed, float opened, const Space* space, flo
     const float diameter = std::lerp(closed, opened, t);
     f.zoom = diameter * 800.f / (f.side * std::lerp(290.34f, 768.f, t));
     f.content_zoom = f.zoom;
-    const bool a = space && space->closed_shape.custom(), b = space && space->open_shape.custom();
+    const auto* closed_form = space ? &space->effective_closed_shape() : nullptr;
+    const auto* open_form = space ? &space->effective_open_shape() : nullptr;
+    const bool a = closed_form && closed_form->custom(), b = open_form && open_form->custom();
     const bool cosmic = space && space->cosmic();
     f.custom = cosmic || (a && t < 1) || (b && t > 0);
     if (f.custom && b && !f.grid.plan)
-        f.content_zoom *= *std::min_element(space->open_shape.radii.begin(), space->open_shape.radii.end());
+        f.content_zoom *= *std::min_element(open_form->radii.begin(), open_form->radii.end());
     if (f.custom)
         for (size_t i = 0; i < f.contour.size(); ++i) {
             float idle = water::rest[i], full = water::open[i];
@@ -261,10 +263,11 @@ void set_diameters(Frame& f, float closed, float opened, const Space* space, flo
                 full = 384.f * nebula::open[i] / nebula::open_extent;
             } else if (cosmic) {
                 idle = 145.17f * solar::boundary(space->style, false, i);
-                full = 384.f * solar::boundary(space->style, true, i);
+                const bool waves = space->style == SpaceStyle::Nova && space->ripple && space->blur > 0;
+                full = waves ? 384.f : 384.f * solar::boundary(space->style, true, i);
             }
-            f.contour[i] = std::lerp(a ? 145.17f * space->closed_shape.radii[i] : idle,
-                                     b ? 384.f * space->open_shape.radii[i] : full, t);
+            f.contour[i] = std::lerp(a ? 145.17f * closed_form->radii[i] : idle,
+                                     b ? 384.f * open_form->radii[i] : full, t);
         }
     f.caption = {};
     if (space && space->title_below && space->closed_title.visible && f.progress < .24f) {

@@ -64,6 +64,8 @@ class Renderer {
     ~Renderer();
     // Caller owns the returned HBITMAP (DeleteObject). No background outside drop.
     HBITMAP draw(const Space& space, const Frame& frame);
+    // Borrowed until the next render. Deselect it before returning to the message loop.
+    HBITMAP draw_transient(const Space& space, const Frame& frame);
     bool present(HWND window, const Space& space, const Frame& frame);
     void detach(HWND window);
     void reset_background();

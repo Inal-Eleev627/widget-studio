@@ -96,6 +96,13 @@ inline constexpr Text nebula_idle{L"Поток работает только в 
                                    L"Flow runs only while expanded."};
 inline constexpr Text collapsed_drag{L"переместить свёрнутое пространство.",
                                      L"to move a collapsed space."};
+inline constexpr Text nebula_classic{L"Классическая", L"Classic"};
+inline constexpr Text nebula_butterfly{L"Бабочка", L"Butterfly"};
+inline constexpr Text nebula_helix{L"Улитка", L"Helix"};
+inline constexpr Text nebula_catseye{L"Кошачий глаз", L"Cat's Eye"};
+inline constexpr Text nebula_hourglass{L"Песочные часы", L"Hourglass"};
+inline constexpr Text nebula_crab{L"Краб", L"Crab"};
+inline constexpr Text choose_nebula{L"Выберите туманность или контур", L"Choose a nebula or draw an outline"};
 inline constexpr Text infinity{L"∞ Бесконечность", L"∞ Infinity"};
 inline constexpr Text view{L"Вид", L"Style"};
 inline constexpr Text motion{L"Движение", L"Motion"};

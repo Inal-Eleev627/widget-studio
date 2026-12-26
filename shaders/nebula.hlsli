@@ -1,8 +1,8 @@
 // The two plates have different centers, aspect ratios and radial bounds.
-// wallpaper.xy marks crossed paths, geometry.w is elapsed visible time.
+// wallpaper.xy selects each state: 0 classic, 1 path, negative gallery ID.
 Texture2D<float4> core : register(t2);
-Texture2D<float2> closedStroke : register(t3);
-Texture2D<float2> openStroke : register(t4);
+Texture2D<float4> closedStroke : register(t3);
+Texture2D<float4> openStroke : register(t4);
 Texture2D<float4> emission : register(t5);
 
 float3 cloud(float2 texels) {
@@ -46,6 +46,30 @@ float3 inflow(float2 ray, float rho, float angle, float t, float3 base) {
     return lerp(base, flow, fade * .33 * state.w);
 }
 
+// Named shapes use the same ray bounds as the file grid and hit test.
+// Sample emission on black. Outside the source square there is no gas.
+float3 plate(Texture2D<float4> image, float2 p) {
+    float2 uv = .5 + p * .5;
+    float border = 1 - max(abs(p.x),abs(p.y));
+    return image.SampleLevel(linearClamp, saturate(uv), 0).rgb * smoothstep(0,.012,border);
+}
+
+float3 galleryFlow(float2 dir, float angle, float rho, float index) {
+    float2 ray = dir * lookup(angle, 1 + index).w;
+    float3 gas = plate(openStroke, ray * rho);
+    float outer = min(.995, lookup(angle, 6 + index).w + .07);
+    float depth = (outer - rho) / flowSpan;
+    [branch] if (state.w > 0 && depth > 0 && depth < 1) {
+        float phase = frac(geometry.w * .5 + .18 * sin(angle * .3436117) + .09 * sin(angle * .9326603));
+        float3 a = plate(openStroke, ray * (rho + flowSpan * (phase - .39)));
+        float3 b = plate(openStroke, ray * (rho + flowSpan * (frac(phase + .5) - .39)));
+        float3 moving = lerp(a,b,smoothstep(.06,.44,abs(phase - .5)));
+        float fade = smoothstep(0,.19,depth) * (1 - smoothstep(.72,1,depth));
+        gas = lerp(gas, moving, .34 * state.w * fade);
+    }
+    return gas;
+}
+
 float3 ribbons(float2 field, float2 pos, float3 mist) {
     float d = field.x;
     float star = field.y;
@@ -85,16 +109,22 @@ float4 nebulaMain(Vertex v) : SV_Target {
     float2 ray = dir * lookup(angle, 49).w;
     float3 gas = 0;
     [branch] if (open < 1) {
-        float3 idle = restingCloud(dir * rho * lookup(angle, 1).w);
-        if (wallpaper.x > 0) {
-            float2 field = closedStroke.SampleLevel(linearClamp, uv, 0);
+        float3 idle;
+        [branch] if (wallpaper.x < 0)
+            idle = plate(closedStroke, dir * rho * lookup(angle, 1 - wallpaper.x).w);
+        else if (wallpaper.x > 0) {
+            float2 field = closedStroke.SampleLevel(linearClamp, uv, 0).rg;
             idle = ribbons(field, pos, cloud(ray * (.78 + .09 * sin(8 * rho))));
-        } else if (wallpaper.z > 0) {
-            idle = idle * .72 + cloud(ray * rho) * .82;
+        } else {
+            idle = restingCloud(dir * rho * lookup(angle, 1).w);
+            if (wallpaper.z > 0)
+                idle = idle * .72 + cloud(ray * rho) * .82;
         }
         gas = idle * (1 - open);
     }
-    [branch] if (open > 0) {
+    [branch] if (open > 0 && wallpaper.y < 0) {
+        gas += galleryFlow(dir, angle, rho, -wallpaper.y) * open;
+    } else if (open > 0) {
         float3 rim = cloud(ray * rho);
         float outer = lookup(angle, 50).w + .055;
         float progress = (outer - rho) / flowSpan;
@@ -102,7 +132,7 @@ float4 nebulaMain(Vertex v) : SV_Target {
             rim = inflow(ray, rho, angle, progress, rim);
         float3 surface = rim;
         if (wallpaper.y > 0) {
-            float2 field = openStroke.SampleLevel(linearClamp, uv, 0);
+            float2 field = openStroke.SampleLevel(linearClamp, uv, 0).rg;
             surface = ribbons(field, pos, rim) * .9 + surface * .38;
         }
         gas += surface * open;
@@ -110,10 +140,12 @@ float4 nebulaMain(Vertex v) : SV_Target {
 
     float peak = max(gas.r, max(gas.g, gas.b));
     float veil = 1 - smoothstep(.74, .994, rho);
+    float named = lerp(wallpaper.x < 0 ? 1 : 0, wallpaper.y < 0 ? 1 : 0, open);
+    veil = lerp(veil, 1 - smoothstep(.43, .85, rho), named);
     float fill = veil * lerp(.05, saturate(.98 - .64 * state.z), open);
     float3 rgb = gas * (1 + accent.rgb * 1.5) + accent.rgb * .23 * fill * (1 - peak);
     float a = saturate(fill + peak * lerp(1.13, 1.8, open));
-    float4 result = float4(min(saturate(rgb), a), a) * smoothstep(0, lerp(.21, .055, open), depth);
+    float4 result = float4(min(saturate(rgb), a), a) * smoothstep(0, lerp(lerp(.21, .055, open), .036, named), depth);
     if (state.y < .23) {
         float4 grip = gripStar((v.position.xy - pointer.xy) / pointer.z) * (1 - smoothstep(.08, .23, state.y));
         result = grip + result * (1 - grip.a);

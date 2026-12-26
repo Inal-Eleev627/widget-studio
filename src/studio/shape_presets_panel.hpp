@@ -1,6 +1,9 @@
 #pragma once
 #include "core/language.hpp"
 #include "core/shape_presets.hpp"
+#include "core/nebula_presets.hpp"
+#include <array>
+#include <memory>
 #include <windows.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -55,6 +58,49 @@ inline void paint_shape_presets(Gdiplus::Graphics& graphics, const Shape& saved)
         SolidBrush text(Color(255, 244, 245, 248));
         graphics.DrawString(labels[i], -1, &font, RectF(bounds.X + 2, bounds.Y + 37, bounds.Width - 4, 21),
                             &format, &text);
+    }
+    graphics.Restore(state);
+}
+
+inline Gdiplus::RectF nebula_preset_bounds(size_t index) {
+    return {1270.f + static_cast<float>(index % 3) * 129.f,
+            307.f + static_cast<float>(index / 3) * 104.f, 119.f, 96.f};
+}
+
+inline void paint_nebula_presets(
+    Gdiplus::Graphics& graphics, NebulaPreset selected,
+    const std::array<std::unique_ptr<Gdiplus::Bitmap>, 6>& thumbnails) {
+    using namespace Gdiplus;
+    const wchar_t* labels[]{ui::nebula_classic(), ui::nebula_butterfly(), ui::nebula_helix(),
+                            ui::nebula_catseye(), ui::nebula_hourglass(), ui::nebula_crab()};
+    const auto state = graphics.Save();
+    graphics.SetSmoothingMode(SmoothingModeAntiAlias);
+    graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    for (size_t i = 0; i < thumbnails.size(); ++i) {
+        const auto bounds = nebula_preset_bounds(i);
+        const bool active = static_cast<size_t>(selected) == i;
+        GraphicsPath card;
+        constexpr float diameter = 16.f;
+        card.AddArc(bounds.X, bounds.Y, diameter, diameter, 180.f, 90.f);
+        card.AddArc(bounds.GetRight() - diameter, bounds.Y, diameter, diameter, 270.f, 90.f);
+        card.AddArc(bounds.GetRight() - diameter, bounds.GetBottom() - diameter, diameter, diameter,
+                    0.f, 90.f);
+        card.AddArc(bounds.X, bounds.GetBottom() - diameter, diameter, diameter, 90.f, 90.f);
+        card.CloseFigure();
+        SolidBrush background(active ? Color(255, 35, 44, 65) : Color(255, 22, 27, 38));
+        Pen border(active ? Color(255, 155, 184, 255) : Color(255, 62, 70, 90), active ? 2.f : 1.f);
+        graphics.FillPath(&background, &card);
+        graphics.DrawPath(&border, &card);
+        if (thumbnails[i])
+            graphics.DrawImage(thumbnails[i].get(), RectF(bounds.X + 22.5f, bounds.Y + 1.f, 74.f, 74.f));
+        Font font(L"Segoe UI", i == 4 ? 12.8f : 14.f, active ? FontStyleBold : FontStyleRegular, UnitPixel);
+        StringFormat format;
+        format.SetAlignment(StringAlignmentCenter);
+        format.SetLineAlignment(StringAlignmentCenter);
+        format.SetFormatFlags(StringFormatFlagsNoWrap);
+        SolidBrush text(active ? Color(255, 245, 246, 255) : Color(255, 206, 214, 230));
+        graphics.DrawString(labels[i], -1, &font,
+                            RectF(bounds.X + 2.f, bounds.Y + 72.f, bounds.Width - 4.f, 22.f), &format, &text);
     }
     graphics.Restore(state);
 }

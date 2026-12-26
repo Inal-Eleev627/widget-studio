@@ -49,7 +49,9 @@ bool complete(const fs::path& folder, Version release) {
         return false;
     std::error_code error;
     for (auto asset : {L"lake.png", L"samples.png", L"water.lut", L"nebula.png", L"nebula-rest.png",
-                       L"nebula-sky.png", L"nebula-emission.png", L"nova.png", L"eclipse.png"})
+                       L"nebula-sky.png", L"nebula-emission.png", L"nebula-butterfly.png",
+                       L"nebula-helix.png", L"nebula-catseye.png", L"nebula-hourglass.png",
+                       L"nebula-crab.png", L"nova.png", L"eclipse.png"})
         if (!fs::file_size(folder / L"assets" / asset, error) || error)
             return false;
     return true;

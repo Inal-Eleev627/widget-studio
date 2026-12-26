@@ -122,7 +122,8 @@ int check(const fs::path& editor, const fs::path& legacy) {
         !oldRuntime.running())
         return 10;
     fs::copy_file(editor.parent_path() / L"assets" / L"nebula-rest.png", incomplete / L"assets" / L"nebula-rest.png");
-    for (auto asset : {L"nova.png", L"eclipse.png"}) {
+    for (auto asset : {L"nova.png", L"eclipse.png", L"nebula-butterfly.png", L"nebula-helix.png",
+                       L"nebula-catseye.png", L"nebula-hourglass.png", L"nebula-crab.png"}) {
         fs::remove(incomplete / L"assets" / asset);
         if (!launch_and_exit(incomplete / L"WidgetStudio.exe", true) || !oldEditor.running() ||
             !oldRuntime.running())

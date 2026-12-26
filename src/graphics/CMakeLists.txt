@@ -3,7 +3,7 @@ cmake_host_system_information(RESULT kits_root QUERY WINDOWS_REGISTRY
 find_program(FXC_EXECUTABLE NAMES fxc.exe
     HINTS "${kits_root}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64"
           "$ENV{WindowsSdkVerBinPath}/x64" REQUIRED)
-foreach(stage vs ps nebula solar)
+foreach(stage vs ps nebula solar solarBake)
     set(profile ps_5_0)
     if(stage STREQUAL "vs")
         set(profile vs_5_0)
@@ -36,7 +36,9 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
     source_group("Shaders" FILES ${shader_source})
     source_group("Shaders\\Generated" FILES ${stages})
     set(images ../../assets/lake.png ../../assets/samples.png ../../assets/nebula.png ../../assets/nebula-rest.png
-               ../../assets/nebula-sky.png ../../assets/nebula-emission.png ../../assets/nova.png ../../assets/eclipse.png)
+               ../../assets/nebula-sky.png ../../assets/nebula-emission.png ../../assets/nova.png ../../assets/eclipse.png
+               ../../assets/nebula-butterfly.png ../../assets/nebula-helix.png ../../assets/nebula-catseye.png
+               ../../assets/nebula-hourglass.png ../../assets/nebula-crab.png)
     target_sources(studio_assets PRIVATE ${images} ../../assets/water.lut)
     source_group("Images" FILES ${images})
     source_group("Materials" FILES ../../assets/water.lut)

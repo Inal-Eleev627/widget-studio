@@ -2,6 +2,7 @@
 
 #include "frame_cadence.hpp"
 #include <windows.h>
+#include <chrono>
 
 namespace studio {
 
@@ -16,20 +17,21 @@ public:
     FramePacer& operator=(const FramePacer&) = delete;
     bool start(HWND window);
     void stop();
-    void schedule();
+    void schedule(std::chrono::steady_clock::time_point earliest = {});
+    bool resume_transition();
     void refresh();
     [[nodiscard]] bool active() const noexcept { return active_; }
 
 private:
     static void CALLBACK ready(PTP_CALLBACK_INSTANCE, void*, PTP_WAIT, TP_WAIT_RESULT);
-    void arm();
+    void arm(double earliest = 0);
     HWND window_ = nullptr;
     HANDLE timer_ = nullptr;
     PTP_WAIT wait_ = nullptr;
     HMONITOR monitor_ = nullptr;
     double rate_ = 60;
     FrameCadence cadence_;
-    bool active_ = false, fallback_ = false;
+    bool active_ = false, fallback_ = false, delayed_ = false;
 };
 
 } // namespace studio

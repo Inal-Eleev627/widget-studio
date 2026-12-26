@@ -311,7 +311,7 @@ void Widget::render() {
             SetWindowLongPtrW(window, GWL_EXSTYLE, base);
         SetWindowLongPtrW(window, GWL_EXSTYLE, base | WS_EX_LAYERED);
     }
-    HBITMAP bitmap = app.renderer.draw(space, frame);
+    HBITMAP bitmap = app.renderer.draw_transient(space, frame);
     if (!bitmap)
         return;
     HDC screen = GetDC(nullptr);
@@ -327,11 +327,15 @@ void Widget::render() {
         DeleteDC(memory);
     }
     ReleaseDC(nullptr, screen);
-    DeleteObject(bitmap);
 }
 void Widget::animate() {
     if (space.cosmic() && !app.test && (!IsWindowVisible(window) || IsIconic(window)))
         return;
+    if (timer && motion.needs_frame()) {
+        if (pacer.resume_transition())
+            last_tick = Clock::now();
+        timer = pacer.active();
+    }
     if (timer || (!motion.needs_frame() && ripple >= 1.0F && !nebula_flow()))
         return;
     last_tick = Clock::now();
@@ -1170,7 +1174,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
             last_tick = now;
             advance(elapsed);
             if (timer)
-                pacer.schedule();
+                pacer.schedule(motion.needs_frame() || ripple < 1.f ? Clock::time_point{} : gas.due(last_tick));
         } else if (wparam == leave_timer && grace) {
             KillTimer(window, leave_timer);
             grace = false;
@@ -1478,6 +1482,17 @@ int test_desktop(HINSTANCE instance) {
     app.reload();
     if (app.widgets.empty() || app.widgets.front()->window != first_window)
         return 47;
+    aligned.style = studio::SpaceStyle::Nebula;
+    for (size_t i = 1; i < studio::nebula_preset_ids.size(); ++i) {
+        aligned.closed_nebula = static_cast<studio::NebulaPreset>(i);
+        aligned.open_nebula = static_cast<studio::NebulaPreset>(6 - i);
+        app.reload();
+        auto& current = *app.widgets.front();
+        if (current.space.closed_nebula != aligned.closed_nebula ||
+            current.space.open_nebula != aligned.open_nebula || !desktop_alpha(current))
+            return 50;
+    }
+    aligned.closed_nebula = aligned.open_nebula = studio::NebulaPreset::Classic;
     for (auto style : {studio::SpaceStyle::Nebula, studio::SpaceStyle::Nova,
                        studio::SpaceStyle::Eclipse, studio::SpaceStyle::Drop}) {
         aligned.style = style;

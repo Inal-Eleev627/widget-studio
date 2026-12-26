@@ -3,6 +3,8 @@
 #include "graphics/lru_cache.hpp"
 #include "graphics/nebula_contour.hpp"
 #include <numbers>
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -104,12 +106,43 @@ static bool check_nebula(studio::Renderer& renderer, studio::Space space) {
     return (crossed[200 * 400 + 214] & 255) > 210 && (crossed[200 * 400 + 200] & 255) < 190;
 }
 
-static bool solar_frames(studio::Renderer& renderer, studio::Space s, std::ofstream* output) {
+// Time the same synchronous draw and DIB readback used by the desktop window.
+// Warm up each size first. No disk I/O, file generation or frame pacing in the sample.
+static int solar_benchmark(studio::Renderer& renderer, studio::Space s) {
+    using Clock = std::chrono::steady_clock;
+    std::printf("D3D11: %s\n", renderer.software() ? "WARP" : "hardware");
+    s.ripple = true;
+    s.blur = 18;
+    s.items.resize(6);
+    for (int side : {640, 1280}) {
+        for (auto style : {studio::SpaceStyle::Nova, studio::SpaceStyle::Eclipse}) {
+            s.style = style;
+            studio::Frame f{side, 1.f};
+            studio::set_diameters(f, 224, float(side - 10), &s);
+            studio::configure_icons(f, s, float(side - 10), 1.5f, 48);
+            std::array<double, 180> ms{};
+            for (int i = -20; i < int(ms.size()); ++i) {
+                f.nebula_time = (i + 20) / 30.f;
+                const auto start = Clock::now();
+                const auto image = renderer.draw_transient(s, f);
+                if (!image)
+                    return 64;
+                if (i >= 0)
+                    ms[i] = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            }
+            std::sort(ms.begin(), ms.end());
+            std::printf("%s %d median %.3f ms p95 %.3f ms\n",
+                        style == studio::SpaceStyle::Nova ? "Nova" : "Eclipse", side, ms[90], ms[170]);
+        }
+    }
+    return 0;
+}
+
+static bool solar_frames(studio::Renderer& renderer, studio::Space s, std::ofstream* output, float start) {
     const bool nova = s.style == studio::SpaceStyle::Nova;
     const int diameter = nova ? 1280 : 1160;
     s.items.resize(1);
     s.open_title.visible = false;
-    s.blur = 18;
     s.ripple = true;
     auto sample = [&](bool open, float time) {
         studio::Frame f{open ? diameter : 300, open ? 1.f : 0.f};
@@ -124,11 +157,16 @@ static bool solar_frames(studio::Renderer& renderer, studio::Space s, std::ofstr
         DeleteObject(image);
         return frame;
     };
+    studio::Frame repeated{300, 0.f};
+    studio::set_diameters(repeated, 300, float(diameter), &s);
+    const auto buffer = renderer.draw_transient(s, repeated);
+    if (!buffer || renderer.draw_transient(s, repeated) != buffer)
+        return false;
     const auto rest = sample(false, 0);
     if (output) {
         output->write(reinterpret_cast<const char*>(rest.data()), rest.size() * sizeof(DWORD));
         for (int step = 0; step < 12; ++step) {
-            const auto open = sample(true, step * .5f);
+            const auto open = sample(true, start + step * .5f);
             output->write(reinterpret_cast<const char*>(open.data()), open.size() * sizeof(DWORD));
         }
         return output->good();
@@ -136,14 +174,34 @@ static bool solar_frames(studio::Renderer& renderer, studio::Space s, std::ofstr
     if (rest.front() || rest != sample(false, 1.5f))
         return false;
     const auto first = sample(true, 0), second = sample(true, 1.5f);
-    int rim = 0, loops = 0, flare = 0;
+    // The six-second light cycle must not reset the independent filament motion.
+    const auto later = sample(true, 6);
+    int displaced[4]{};
+    int above = 0;
+    for (int i = 0; i < diameter * diameter; ++i) {
+        const int x = i % diameter - diameter / 2, y = i / diameter - diameter / 2;
+        if (nova && y < -495 && (first[i] >> 24) > 10)
+            ++above;
+        if (std::abs(int(GetGValue(first[i])) - int(GetGValue(later[i]))) > 24 &&
+            std::hypot(x, y) > (nova ? 460 : 415))
+            ++displaced[(x > 0) + 2 * (y > 0)];
+    }
+    if ((nova && above < 250) || *std::min_element(displaced, displaced + 4) < 30 ||
+        later == first) {
+        std::fprintf(stderr, "Solar style %d, top %d, displaced pixels %d %d %d %d\n",
+                     int(s.style), above, displaced[0], displaced[1], displaced[2], displaced[3]);
+        return false;
+    }
+    int rim = 0, loops = 0, flare = 0, surface = 0;
     for (int i = 0; i < diameter * diameter; ++i) {
         const int x = i % diameter - diameter / 2, y = i / diameter - diameter / 2;
         const auto radius = std::hypot(x, y);
         if (first[i] == second[i])
             continue;
-        if (radius < 320)
+        if (radius < (nova ? 128 : 320))
             return false;
+        if (radius < 320)
+            ++surface;
         if (radius > 410 && radius < 470)
             ++rim;
         if (radius > 490)
@@ -151,7 +209,7 @@ static bool solar_frames(studio::Renderer& renderer, studio::Space s, std::ofstr
         if (std::hypot(x + 312, y + 318) < 65)
             ++flare;
     }
-    if (rim < 4000 || (nova ? loops < 2000 : flare < 1000))
+    if (rim < 4000 || (nova ? (loops < 2000 || surface < 5000) : flare < 1000))
         return false;
     if (!nova) {
         // A traveling highlight alone should not pass the slow pulse check.
@@ -174,6 +232,91 @@ static bool solar_frames(studio::Renderer& renderer, studio::Space s, std::ofstr
     s.ripple = true;
     s.blur = 0;
     return sample(true, 0) == sample(true, 1.5f);
+}
+
+static bool gallery_frames(studio::Renderer& renderer, studio::Space s, std::ofstream* output) {
+    s.style = studio::SpaceStyle::Nebula;
+    s.closed_title.visible = s.open_title.visible = false;
+    s.items.resize(1);
+    s.ripple = true;
+    s.blur = 18;
+    for (size_t i = 0; i < studio::nebula_profiles.size(); ++i) {
+        s.open_nebula = s.closed_nebula = static_cast<studio::NebulaPreset>(i + 1);
+        const int size = output ? 2 * studio::nebula_profiles[i].half : 400;
+        auto sample = [&](float progress, float time) {
+            studio::Frame f{size, progress};
+            f.nebula_time = time;
+            studio::set_diameters(f, float(size), float(size), &s);
+            auto image = renderer.draw_transient(s, f);
+            BITMAP bitmap{};
+            if (!image || !GetObjectW(image, sizeof(bitmap), &bitmap))
+                throw std::runtime_error("Nebula preset draw failed");
+            const auto* pixels = static_cast<const DWORD*>(bitmap.bmBits);
+            return std::vector<DWORD>(pixels, pixels + size * size);
+        };
+        if (output) {
+            for (int step = -1; step < 8; ++step) {
+                const auto frame = sample(step < 0 ? 0.f : 1.f, step * .25f);
+                output->write(reinterpret_cast<const char*>(frame.data()), frame.size() * sizeof(DWORD));
+            }
+            continue;
+        }
+        const auto rest = sample(0,0), first = sample(1,0), next = sample(1,.75f);
+        if (rest.front() || first.front() || rest != sample(0,1))
+            return false;
+        int moving = 0;
+        for (int j = 0; j < size * size; ++j) {
+            if (first[j] == next[j])
+                continue;
+            const int x = j % size - size/2, y = j / size - size/2;
+            if (std::hypot(x,y) < size * .08)
+                return false;
+            ++moving;
+        }
+        if (moving < 500)
+            return false;
+        s.ripple = false;
+        if (sample(1,0) != sample(1,1))
+            return false;
+        s.ripple = true;
+    }
+    return !output || output->good();
+}
+
+static bool migrating_loops(studio::Renderer& renderer, studio::Space s) {
+    s.style = studio::SpaceStyle::Nova;
+    s.ripple = true;
+    s.blur = 18;
+    studio::Frame f{640,1.f};
+    studio::set_diameters(f, 224, 640, &s);
+    // Outer loops must appear and completely clear. A second moving copy
+    // over the original cannot clear the peak light in the fixed sectors.
+    std::array<int, 16> lit{}, dark{};
+    for (int step = 0; step < 24; ++step) {
+        f.nebula_time = step * .5f;
+        BITMAP bitmap{};
+        auto image = renderer.draw_transient(s, f);
+        if (!image || !GetObjectW(image, sizeof(bitmap), &bitmap))
+            return false;
+        const auto* pixels = static_cast<const DWORD*>(bitmap.bmBits);
+        std::array<int,16> peak{};
+        for (int ray = 0; ray < 256; ++ray) {
+            const double a = ray * std::numbers::pi / 128;
+            for (int r = 258; r < 310; ++r) {
+                const int x = 320 + std::lround(r*std::cos(a)), y = 320 + std::lround(r*std::sin(a));
+                peak[ray/16] = std::max(peak[ray/16], int(GetGValue(pixels[640*y+x])));
+            }
+        }
+        for (int j = 0; j < 16; ++j) {
+            lit[j] += peak[j] > 80;
+            dark[j] += peak[j] < 8;
+        }
+    }
+    int changed = 0;
+    for (int j = 0; j < 16; ++j)
+        changed += lit[j] && dark[j];
+    std::printf("Nova: full loop birth and extinction in %d/16 sectors over 12 s\n", changed);
+    return changed >= 9;
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -208,12 +351,15 @@ int wmain(int argc, wchar_t** argv) {
     studio::Renderer renderer;
     const auto spaces = studio::defaults();
     const auto& drop = spaces.front();
-    const std::wstring_view option = argc == 3 ? argv[1] : L"";
-    const bool nova = option == L"--nova", eclipse = option == L"--eclipse";
+    const std::wstring_view option = argc >= 3 ? argv[1] : L"";
+    if (argc == 2 && std::wstring_view(argv[1]) == L"--solar-bench")
+        return solar_benchmark(renderer, drop);
+    const bool nova = option == L"--nova" || option == L"--nova-empty";
+    const bool eclipse = option == L"--eclipse" || option == L"--eclipse-empty";
     if (option == L"--nebula" || option == L"--nebula-samples" || option == L"--nebula-empty" ||
         nova || eclipse) {
         const bool compare = option == L"--nebula-samples";
-        const bool empty = option == L"--nebula-empty";
+        const bool empty = option.ends_with(L"-empty");
         auto demo = drop;
         demo.style = nova ? studio::SpaceStyle::Nova : eclipse ? studio::SpaceStyle::Eclipse :
                                                                 studio::SpaceStyle::Nebula;
@@ -223,7 +369,7 @@ int wmain(int argc, wchar_t** argv) {
         demo.ripple = true;
         studio::Frame f{640};
         std::ofstream out(std::filesystem::path(argv[2]), std::ios::binary);
-        const int frames = compare ? 4 : empty ? 60 : 180;
+        const int frames = compare ? 4 : nova ? 360 : empty && !eclipse ? 60 : 180;
         for (int i = 0; i < frames; ++i) {
             if (compare) {
                 f.side = i ? 1424 : 320;
@@ -245,20 +391,28 @@ int wmain(int argc, wchar_t** argv) {
         }
         return 0;
     }
-    const bool solar = option == L"--solar-samples";
+    if (option == L"--gallery") {
+        std::ofstream samples(std::filesystem::path(argv[2]), std::ios::binary);
+        return gallery_frames(renderer, drop, &samples) ? 0 : 66;
+    }
+    const bool solar = option == L"--solar-samples" || option == L"--solar-static";
     std::ofstream frames;
     if (solar)
         frames.open(std::filesystem::path(argv[2]), std::ios::binary);
     for (auto style : {studio::SpaceStyle::Nova, studio::SpaceStyle::Eclipse}) {
         auto demo = drop;
         demo.style = style;
-        if (!solar_frames(renderer, demo, solar ? &frames : nullptr)) {
+        if (option == L"--solar-static" && style == studio::SpaceStyle::Nova)
+            demo.blur = 0;
+        if (!solar_frames(renderer, demo, solar ? &frames : nullptr, solar && argc == 4 ? float(_wtoi(argv[3])) : 0.f)) {
             std::fprintf(stderr, "Expected independent solar rim, loops and eclipse pulse.\n");
             return 65;
         }
     }
     if (solar)
         return 0;
+    if (!migrating_loops(renderer, drop) || !gallery_frames(renderer, drop, nullptr))
+        return 66;
     if (!check_nebula(renderer, drop)) {
         std::fprintf(stderr, "Expected inward flow across the luminous band with a still halo and center.\n");
         return 63;

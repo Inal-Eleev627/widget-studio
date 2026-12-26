@@ -105,11 +105,38 @@ int main() {
             configure_icons(f, s, 392, 1, 48);
             expect(f.custom && f.grid.plan != prior, "Style change invalidates the solar icon plan");
             expect(f.grid.columns == 3 && f.grid.rows == 2, "Solar files fit in two centered rows");
+            auto shaped = s;
+            shaped.open_shape = Shape::infinity();
+            shaped.closed_shape = make_shape_preset(ShapePreset::Triangle);
+            Frame test = f;
+            set_diameters(test, 290, 768, &shaped);
+            configure_icons(test, shaped, 392, 1, 48);
+            expect(test.contour == f.contour && test.grid.plan == f.grid.plan,
+                   "Solar geometry and file layout ignore stored outlines");
+            for (float progress : {0.f, .5f}) {
+                Frame base{800, progress}, other{800, progress};
+                set_diameters(base, 290, 768, &s);
+                set_diameters(other, 290, 768, &shaped);
+                expect(base.contour == other.contour && base.content_zoom == other.content_zoom,
+                       "Solar states ignore shape presets throughout expansion");
+            }
             for (auto p : f.grid.plan->slots)
                 expect(std::hypot(p.x - 400, p.y - 400) < 260 && f.grid.plan->fits(f.grid, p),
                        "Icons clear the corona");
         }
         s.style = SpaceStyle::Nebula;
+        for (size_t i = 1; i < nebula_preset_ids.size(); ++i) {
+            s.open_nebula = static_cast<NebulaPreset>(i);
+            Frame frame{800, 1};
+            set_diameters(frame, 290, 768, &s);
+            const auto& saved = s.effective_open_shape();
+            expect(saved.custom() && !s.effective_closed_shape().custom(), "Independent nebula states");
+            for (size_t j = 0; j < frame.contour.size(); ++j)
+                expect(std::abs(frame.contour[j] - 384 * saved.radii[j]) < .01f, "Nebula bounds follow the plate");
+            configure_icons(frame, s, 560, 1, 48);
+            expect(frame.grid.plan->capacity() >= 6, "Each preset fits the six starter files");
+        }
+        s.open_nebula = NebulaPreset::Classic;
         s.open_shape = Shape::infinity();
         s.items.resize(85);
         check_contour(s);

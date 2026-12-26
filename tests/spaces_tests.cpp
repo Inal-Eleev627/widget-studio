@@ -83,6 +83,62 @@ int main() {
     }
     check(studio::load_spaces(config).size() == 3, "missing config defaults");
     {
+        const auto nebula_config = directory / L"nebula-presets.ini";
+        auto presets = studio::defaults();
+        constexpr const wchar_t* ids[] = {L"classic", L"butterfly", L"helix", L"catseye",
+                                           L"hourglass", L"crab"};
+        check(presets[0].closed_nebula == studio::NebulaPreset::Classic &&
+                  presets[0].open_nebula == studio::NebulaPreset::Classic,
+              "new spaces use classic nebula presets in both poses");
+        for (size_t i = 0; i < std::size(ids); ++i) {
+            const auto open = (i + 1) % std::size(ids);
+            presets[0].closed_nebula = static_cast<studio::NebulaPreset>(i);
+            presets[0].open_nebula = static_cast<studio::NebulaPreset>(open);
+            for (auto style : {studio::SpaceStyle::Nebula, studio::SpaceStyle::Drop,
+                               studio::SpaceStyle::Nova, studio::SpaceStyle::Eclipse}) {
+                presets[0].style = style;
+                presets[0].closed_shape = studio::Shape::infinity();
+                presets[0].open_shape = studio::Shape{};
+                check(studio::save_spaces(presets, nebula_config) &&
+                          studio::load_spaces(nebula_config) == presets,
+                      "independent nebula presets survive every style and shape");
+                wchar_t closed_id[32]{}, open_id[32]{};
+                GetPrivateProfileStringW(L"space.0", L"closedNebula", L"", closed_id,
+                                         static_cast<DWORD>(std::size(closed_id)), nebula_config.c_str());
+                GetPrivateProfileStringW(L"space.0", L"openNebula", L"", open_id,
+                                         static_cast<DWORD>(std::size(open_id)), nebula_config.c_str());
+                check(std::wstring_view(closed_id) == ids[i] && std::wstring_view(open_id) == ids[open],
+                      "nebula presets use stable lowercase string ids");
+            }
+        }
+        presets[0].style = studio::SpaceStyle::Nebula;
+        presets[0].closed_nebula = studio::NebulaPreset::Butterfly;
+        presets[0].open_nebula = studio::NebulaPreset::Helix;
+        for (const auto* key : {L"closedNebula", L"openNebula"}) {
+            for (const auto* value : {static_cast<const wchar_t*>(nullptr), L"unknown", L"2"}) {
+                check(studio::save_spaces(presets, nebula_config) &&
+                          WritePrivateProfileStringW(L"space.0", key, value, nebula_config.c_str()),
+                      "simulate missing or unknown nebula preset");
+                auto expected = presets;
+                if (std::wstring_view(key) == L"closedNebula")
+                    expected[0].closed_nebula = studio::NebulaPreset::Classic;
+                else
+                    expected[0].open_nebula = studio::NebulaPreset::Classic;
+                bool loaded = false;
+                check(studio::load_spaces(nebula_config, &loaded) == expected && loaded,
+                      "missing or unknown nebula id defaults only its pose to classic");
+            }
+        }
+        for (auto invalid : {static_cast<studio::NebulaPreset>(-1), static_cast<studio::NebulaPreset>(6)}) {
+            presets[0].closed_nebula = invalid;
+            check(!studio::save_spaces(presets, nebula_config), "reject invalid closed nebula preset");
+            presets[0].closed_nebula = studio::NebulaPreset::Butterfly;
+            presets[0].open_nebula = invalid;
+            check(!studio::save_spaces(presets, nebula_config), "reject invalid open nebula preset");
+            presets[0].open_nebula = studio::NebulaPreset::Helix;
+        }
+    }
+    {
         const auto styles_config = directory / L"styles.ini";
         auto styles = studio::defaults();
         styles[1].style = studio::SpaceStyle::Nebula;
