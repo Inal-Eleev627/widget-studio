@@ -391,6 +391,26 @@ bool inside(const Frame& f, POINT p) {
     return x * x + y * y <= r * r * f.zoom * f.zoom;
 }
 
+bool toggle_target(const Space& space, const Frame& f, POINT p, bool expanded) {
+    if (!space.open_on_click || !inside(f, p))
+        return false;
+    if (!expanded)
+        return true;
+    if (f.progress < .99f || p.y >= f.side / 2)
+        return false;
+    // Measure the upper quarter of the silhouette, excluding transparent canvas margins.
+    const auto& rays = water::directions();
+    const auto& contour = f.custom ? f.contour : water::open;
+    float top = 0, bottom = 0;
+    for (int i = 0; i < 128; ++i) {
+        const float y = contour[i] * rays[i].y;
+        top = std::min(top, y);
+        bottom = std::max(bottom, y);
+    }
+    const float limit = f.side * (.5f + std::lerp(top, bottom, .25f) * f.zoom / 800.f);
+    return p.y <= limit && item_at(space, f, p) < 0;
+}
+
 int item_at(const Space& s, const Frame& f, POINT p) {
     if (f.progress < .99f || !inside(f, p))
         return -1;

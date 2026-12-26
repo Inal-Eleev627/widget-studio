@@ -482,6 +482,8 @@ Spaces load_spaces(const std::filesystem::path& input, bool* loaded, const LoadO
             space.open_title = TitleStyle::decode(profile.read(group, L"openTitle"), TitleStyle{});
             space.title_below = profile.read(group, L"titleBelow") == L"1";
             space.snap_to_grid = profile.read(group, L"snapToGrid") == L"1";
+            space.position_locked = profile.read(group, L"positionLocked") == L"1";
+            space.open_on_click = profile.read(group, L"openOnClick") == L"1";
             const auto style = profile.read(group, L"style");
             if (style.empty())
                 space.style = profile.read(group, L"nebula") == L"1" ? SpaceStyle::Nebula : SpaceStyle::Drop;
@@ -577,6 +579,8 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
             out.text(L"openTitle", s.open_title.encode());
             out.number(L"titleBelow", s.title_below);
             out.number(L"snapToGrid", s.snap_to_grid);
+            out.number(L"positionLocked", s.position_locked);
+            out.number(L"openOnClick", s.open_on_click);
             out.number(L"expandedSize", s.expanded_size);
             out.number(L"iconMode", static_cast<int>(s.icon_mode));
             out.number(L"waterRGB", s.custom_rgb);

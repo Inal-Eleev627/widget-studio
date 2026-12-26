@@ -89,6 +89,7 @@ float reference_radius(const Frame& f);
 POINT anchor_point(const Frame& f);
 float anchor_size(const Frame& f);
 bool on_anchor(const Frame& f, POINT p);
+bool toggle_target(const Space& space, const Frame& frame, POINT point, bool expanded);
 bool inside(const Frame& frame, POINT pt);
 int item_at(const Space& space, const Frame& frame, POINT pt); // -1 when none
 } // namespace studio

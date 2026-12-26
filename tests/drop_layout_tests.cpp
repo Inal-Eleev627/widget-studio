@@ -83,6 +83,25 @@ static void check_contour(studio::Space& space) {
 }
 int main() {
     using namespace studio;
+    for (auto style : {SpaceStyle::Drop, SpaceStyle::Nebula, SpaceStyle::Nova, SpaceStyle::Eclipse}) {
+        Space s;
+        s.style = style;
+        s.open_on_click = true;
+        Frame f{800};
+        set_diameters(f, 140, 600, &s);
+        expect(toggle_target(s, f, {400, 400}, false), "click collapsed body to open");
+        expect(!toggle_target(s, f, {0, 0}, false), "ignore outside click");
+        f.progress = 1;
+        set_diameters(f, 140, 600, &s);
+        expect(toggle_target(s, f, {400, 215}, true), "top quarter of expanded shape closes");
+        expect(!toggle_target(s, f, {400, 400}, true) && !toggle_target(s, f, {400, 95}, true),
+               "center and transparent padding do not close");
+        s.items.resize(1);
+        // Put a file directly under the same point in the collapse zone.
+        f.centers = {{400, 163}};
+        expect(item_at(s, f, {400, 215}) == 0 && !toggle_target(s, f, {400, 215}, true),
+               "file clicks never close");
+    }
     {
         auto s = defaults().front();
         Frame f{800, 1};

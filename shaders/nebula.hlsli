@@ -146,7 +146,7 @@ float4 nebulaMain(Vertex v) : SV_Target {
     float3 rgb = gas * (1 + accent.rgb * 1.5) + accent.rgb * .23 * fill * (1 - peak);
     float a = saturate(fill + peak * lerp(1.13, 1.8, open));
     float4 result = float4(min(saturate(rgb), a), a) * smoothstep(0, lerp(lerp(.21, .055, open), .036, named), depth);
-    if (state.y < .23) {
+    if (state.y < .23 && pointer.z > 0) {
         float4 grip = gripStar((v.position.xy - pointer.xy) / pointer.z) * (1 - smoothstep(.08, .23, state.y));
         result = grip + result * (1 - grip.a);
     }

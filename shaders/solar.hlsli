@@ -221,7 +221,7 @@ float4 solarMain(Vertex v) : SV_Target {
     [branch] if (open > 0) color += open * solarLayer(unit, true, eclipse, angle);
     color *= 1 - smoothstep(lerp(eclipse ? .80 : .929, .965, smoothstep(.1, .6, max(color.r,color.b))), 1, rho * limit);
     color *= 1 - smoothstep(.98, 1, rho);
-    if (state.y < .23) {
+    if (state.y < .23 && pointer.z > 0) {
         float4 grip = gripStar((v.position.xy - pointer.xy) / pointer.z) * (1 - smoothstep(.08, .23, state.y));
         grip.rgb *= eclipse ? float3(1,.82,.52) : float3(.68,.92,1);
         color = grip + color * (1 - grip.a);

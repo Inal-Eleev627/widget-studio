@@ -62,6 +62,8 @@ enum Action {
     ResetShape,
     IconMenu,
     SnapGrid,
+    LockPosition,
+    OpenOnClick,
     Ripple,
     Size,
     OpenSize,
@@ -232,9 +234,12 @@ struct Model {
             if (entry == saved.end())
                 continue;
             const auto* found = entry->second;
-            if (spaces[i].snap_to_grid == originals[i].snap_to_grid)
-                spaces[i].snap_to_grid = found->snap_to_grid;
-            originals[i].snap_to_grid = found->snap_to_grid;
+            for (auto flag : {&studio::SpaceSettings::snap_to_grid, &studio::SpaceSettings::position_locked,
+                              &studio::SpaceSettings::open_on_click}) {
+                if (spaces[i].*flag == originals[i].*flag)
+                    spaces[i].*flag = found->*flag;
+                originals[i].*flag = found->*flag;
+            }
             spaces[i].sort_by = originals[i].sort_by = found->sort_by;
             spaces[i].descending = originals[i].descending = found->descending;
             spaces[i].restore_path = originals[i].restore_path = found->restore_path;
@@ -813,14 +818,25 @@ struct Editor {
         preview_row = f.row;
         preview_delta = f.wheel_delta;
     }
-    void hover_preview(POINT client) {
+    void hover_preview(POINT client, bool click = false) {
         if (!simulating || model.spaces.empty() || sizing)
             return;
         const auto frame = preview_frame();
         POINT local{client.x - static_cast<int>(782 * sx - frame.side * .5f),
                     client.y - static_cast<int>(487 * sy - frame.side * .5f)};
-        const bool over =
-            studio::inside(frame, local) && !studio::on_anchor(frame, local) && client.y < 849 * sy;
+        const auto& space = model.current();
+        if (space.open_on_click) {
+            if (client.y < 849 * sy && studio::toggle_target(space, frame, local, model.expanded)) {
+                if (click) {
+                    preview_hover = local;
+                    transition(!model.expanded);
+                } else
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+            }
+            return;
+        }
+        const bool over = studio::inside(frame, local) && client.y < 849 * sy &&
+                          (space.position_locked || !studio::on_anchor(frame, local));
         if (over != model.expanded) {
             preview_hover = local;
             transition(over);
@@ -1062,22 +1078,28 @@ struct Editor {
                  {1270, 199, 377, 35}, 23, ink, true);
             slider(g, 270, studio::ui::duration(), std::to_wstring(s.duration) + studio::ui::ms(), Duration,
                    static_cast<float>(s.duration - 300) / 1300);
-            text(g, studio::ui::hover_open(), {1270, 377, 377, 35}, 18, muted);
-            text(g, s.cosmic() ? studio::ui::space_hover_close() : studio::ui::hover_close(),
-                 {1270, 414, 377, 35}, 18, muted);
+            const auto toggle = [&](float y, const wchar_t* label, bool active, int id) {
+                text(g, label, {1270, y + 3, 312, 44}, 20, ink);
+                shape(g, {1587, y + 9, 60, 32}, active ? blue : color(0x515866), 16);
+                SolidBrush knob(ink);
+                g.FillEllipse(&knob, active ? 1622.f : 1592.f, y + 15, 20.f, 20.f);
+                hit({1270, y, 380, 50}, id);
+            };
+            toggle(363, studio::ui::open_on_click(), s.open_on_click, OpenOnClick);
+            text(g, s.open_on_click ? studio::ui::click_open_hint() : studio::ui::hover_open(),
+                 {1270, 414, 377, 31}, 17, muted);
+            text(g, s.open_on_click ? studio::ui::click_close_hint() :
+                    s.cosmic() ? studio::ui::space_hover_close() : studio::ui::hover_close(),
+                 {1270, 444, 377, 31}, 17, muted);
+            toggle(507, studio::ui::lock_position(), s.position_locked, LockPosition);
+            text(g, s.position_locked ? studio::ui::lock_hint() : studio::ui::move_hint(),
+                 {1270, 556, 377, 31}, 17, muted);
+            toggle(606, studio::ui::snap_grid(), s.snap_to_grid, SnapGrid);
+            text(g, studio::ui::grid_hint(), {1270, 657, 377, 33}, 17, muted);
             text(g, s.style == studio::SpaceStyle::Nova ? studio::ui::nova_motion_hint() :
                     s.style == studio::SpaceStyle::Eclipse ? studio::ui::eclipse_motion_hint() :
                     s.cosmic() ? studio::ui::nebula_idle() : studio::ui::idle(),
-                 {1270, 451, 377, 35}, 16, muted);
-            text(g, s.cosmic() ? studio::ui::star_drag() : studio::ui::drag_top(), {1270, 509, 377, 33}, 18, ink);
-            text(g, s.cosmic() ? studio::ui::collapsed_drag() : studio::ui::drag_bottom(),
-                 {1270, 543, 377, 33}, 18, ink);
-            text(g, studio::ui::snap_grid(), {1270, 609, 312, 44}, 20, ink);
-            shape(g, {1587, 615, 60, 32}, s.snap_to_grid ? blue : color(0x515866), 16);
-            SolidBrush knob(ink);
-            g.FillEllipse(&knob, s.snap_to_grid ? 1622.f : 1592.f, 621.f, 20.f, 20.f);
-            hit({1270, 606, 380, 50}, SnapGrid);
-            text(g, studio::ui::grid_hint(), {1270, 657, 377, 33}, 17, muted);
+                 {1270, 737, 377, 35}, 16, muted);
         } else {
             button(g, {1270, 196, 182, 50}, studio::ui::rest(), Closed, !edit_open);
             button(g, {1465, 196, 182, 50}, studio::ui::expanded(), Expanded, edit_open);
@@ -1509,6 +1531,14 @@ struct Editor {
                     edit_open = id == Expanded;
                 transition(id == Expanded);
                 break;
+            case LockPosition:
+                model.current().position_locked = !model.current().position_locked;
+                model.dirty = true;
+                break;
+            case OpenOnClick:
+                model.current().open_on_click = !model.current().open_on_click;
+                model.dirty = true;
+                break;
             case SnapGrid:
                 model.current().snap_to_grid = !model.current().snap_to_grid;
                 model.dirty = true;
@@ -1733,6 +1763,11 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                     y = static_cast<float>(GET_Y_LPARAM(lp)) / e->sy;
         if (e->style_menu_click(x, y))
             return 0;
+        if (e->simulating && !e->model.spaces.empty() && e->model.current().open_on_click &&
+            x >= 330 && x < 1235 && y >= 48 && y < 849) {
+            e->hover_preview({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}, true);
+            return 0;
+        }
         if (const auto field = e->numeric_at(x, y); field != NumericField::None) {
             e->begin_numeric(field);
             return 0;
@@ -2367,6 +2402,24 @@ bool tests(Editor& e) {
     (void)e.preview.advance(studio::drop::Motion::Seconds(.08));
     if (middle <= 0 || e.preview.progress() >= middle || e.model.dirty)
         return false;
+    (void)e.preview.advance(studio::drop::Motion::Seconds(2));
+    e.model.current().open_on_click = true;
+    const POINT previewPoint{std::lround(782 * e.sx), std::lround(487 * e.sy)};
+    e.hover_preview(previewPoint);
+    if (e.model.expanded)
+        return false;
+    e.hover_preview(previewPoint, true);
+    (void)e.preview.advance(studio::drop::Motion::Seconds(2));
+    e.hover_preview({-1, -1});
+    e.hover_preview({-1, -1}, true);
+    e.hover_preview(previewPoint, true);
+    if (!e.model.expanded)
+        return false;
+    const auto topOffset = std::lround(studio::reference_radius(e.preview_frame()) * .8f);
+    e.hover_preview({previewPoint.x, previewPoint.y - topOffset}, true);
+    if (e.model.expanded)
+        return false;
+    e.model.current().open_on_click = false;
     e.action(Expanded);
     if (e.model.phase(0) != Phase::Applied)
         return false;
@@ -2476,6 +2529,15 @@ bool tests(Editor& e) {
     e.action(TabMotion);
     e.hits.clear();
     e.paint(presetGraphics, 1672, 941);
+    if (e.action_at(1605, 390) != OpenOnClick || e.action_at(1605, 545) != LockPosition)
+        return false;
+    e.action(OpenOnClick);
+    e.action(LockPosition);
+    if (!e.model.current().open_on_click || !e.model.current().position_locked ||
+        e.model.originals[e.model.selected].position_locked)
+        return false;
+    e.action(OpenOnClick);
+    e.action(LockPosition);
     if (e.action_at(1605, 633) != SnapGrid)
         return false;
     e.action(SnapGrid);
@@ -2538,10 +2600,14 @@ bool tests(Editor& e) {
     latest[0].x = 433;
     latest[0].y = 244;
     latest[0].snap_to_grid = true;
+    latest[0].position_locked = latest[0].open_on_click = true;
+    e.model.spaces[1].position_locked = true; // An unsaved edit must survive a desktop update.
     latest[0].items = {{L"Заметка", L"C:\\notes.txt", -1}};
     e.model.rename(L"Renamed before reload");
     e.model.spaces[0].tint = 4;
     if (!e.model.preserve_positions(latest) || !e.model.spaces[0].snap_to_grid ||
+        !e.model.spaces[0].position_locked || !e.model.spaces[0].open_on_click ||
+        !e.model.spaces[1].position_locked || e.model.originals[1].position_locked ||
         e.model.spaces[0].x != 433 || e.model.spaces[0].tint != 4 ||
         e.model.spaces[0].items.size() != 1 || e.model.spaces[0].items.front().name != L"Заметка")
         return false;

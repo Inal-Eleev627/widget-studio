@@ -97,6 +97,10 @@ static bool check_nebula(studio::Renderer& renderer, studio::Space space) {
     const auto center = sample(0)[grip.y * 400 + grip.x];
     if (((center >> 16) & 255) < 225 || (center & 255) < 225 || !studio::on_anchor(frame, grip))
         return false;
+    space.position_locked = true;
+    if (sample(0)[grip.y * 400 + grip.x] == center)
+        return false;
+    space.position_locked = false;
     space.closed_shape = studio::Shape::infinity();
     for (auto& point : space.closed_shape.stroke)
         point.x = point.x * .7f + .2f;

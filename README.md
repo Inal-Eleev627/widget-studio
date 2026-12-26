@@ -83,6 +83,8 @@ Choose **Collapsed** or **Expanded** to edit the outline and title for that stat
 ### On the desktop
 
 - **Inspect a file.** Rest the pointer on an icon or its label to see the full display name and details from Windows. The fields depend on the file type. You can also hover over folders and shortcuts.
+- **Keep several spaces open.** Enable **Expand on click** for each space under **Motion** or in its desktop context menu. Click a collapsed space to expand it. Click an empty spot in the upper quarter of that shape to collapse just that space.
+- **Lock position.** Enable this in the same menu or tab to prevent dragging the space. You can still select and move files.
 - **Move a space.** Drag the small bubble at the top of a collapsed drop. Near a screen edge, the drop expands toward available space and returns to its saved position.
 - **Align with desktop icons.** Right-click the water and choose **Snap to desktop icon grid**. The space aligns immediately and again when you release it after dragging. The lowest point of the collapsed shape, or the midpoint of a flat base, lines up with the bottom center of an icon. The caption stays below that point. Each space has its own setting.
 - **Arrange icons.** Drag an item to an empty spot or onto another item to swap them. Scrollable rows snap to cells. Drag beyond the outline to transfer files through Explorer.

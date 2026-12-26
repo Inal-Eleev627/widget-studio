@@ -228,6 +228,9 @@ int main() {
     spaces[0].size = 365;
     spaces[0].closed_title.visible = true;
     check(!spaces[0].title_below && !spaces[0].snap_to_grid, "preserve free placement by default");
+    check(!spaces[0].position_locked && !spaces[0].open_on_click, "default to unlocked hover interaction");
+    spaces[0].position_locked = true;
+    spaces[1].open_on_click = true;
     spaces[0].title_below = spaces[0].snap_to_grid = true;
     spaces[0].closed_title.x = 64;
     spaces[0].open_title.visible = false;
@@ -241,6 +244,8 @@ int main() {
     spaces[0].visible = false;
     check(studio::save_spaces(spaces, config), "save");
     auto restored = studio::load_spaces(config);
+    check(restored[0].position_locked && !restored[0].open_on_click &&
+              !restored[1].position_locked && restored[1].open_on_click, "independent space interaction flags");
     check(restored[0].title_below && restored[0].snap_to_grid && !restored[1].snap_to_grid,
           "desktop options persist per space");
     check(restored.front().icon_mode == studio::IconMode::Large, "icon sizing round trip");

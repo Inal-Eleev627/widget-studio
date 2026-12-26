@@ -39,7 +39,8 @@ constexpr wchar_t widget_class[] = L"WidgetStudio.Runtime.Drop";
 constexpr wchar_t test_control_class[] = L"WidgetStudio.Runtime.TestControl";
 constexpr UINT menu_studio = 1, menu_exit = 2, menu_paste = 3, menu_folder = 4, menu_link = 5,
                menu_refresh = 6, menu_new = 7, menu_restore = 8, menu_migrate = 9, menu_order = 10,
-               menu_ascending = 15, menu_descending = 16, menu_grid = 17;
+               menu_ascending = 15, menu_descending = 16, menu_grid = 17,
+               menu_lock_position = 18, menu_open_on_click = 19;
 bool needs_nebula_flow(const studio::SpaceSettings& space, double progress, bool visible) {
     return space.visible && visible && studio::nebula::enabled(space, progress);
 }
@@ -109,10 +110,10 @@ struct Widget {
     Clock::time_point last_tick = Clock::now();
     float ripple = 1.0F;
     studio::nebula::Flow gas;
-    bool timer = false, grace = false, tracking = false, hovered = false;
+    bool timer = false, grace = false, tracking = false, open_requested = false;
     studio::FramePacer pacer;
     bool composed = true;
-    bool pressed = false, moving = false, arranging = false;
+    bool pressed = false, moving = false, arranging = false, pending_toggle = false;
     void place_items(POINT point);
     void cancel_arrangement();
     int pressed_item = -1;
@@ -123,7 +124,8 @@ struct Widget {
     bool create();
     void place();
     void render();
-    int enter(POINT point);
+    int enter(POINT point, bool click = false);
+    void collapse();
     void update_tooltip(int hit);
     void leave();
     void animate();
@@ -133,6 +135,7 @@ struct Widget {
     void context(POINT point);
     bool order(UINT command);
     bool toggle_grid();
+    bool toggle_behavior(UINT command);
     void save_position();
 
     LRESULT message(UINT, WPARAM, LPARAM);
@@ -395,7 +398,9 @@ void Widget::animate() {
 bool Widget::nebula_flow() const {
     return needs_nebula_flow(space, motion.progress(), IsWindowVisible(window) && !IsIconic(window));
 }
-int Widget::enter(POINT point) {
+int Widget::enter(POINT point, bool click) {
+    if (space.open_on_click && !open_requested && !click)
+        return -1;
     if (grace) {
         KillTimer(window, leave_timer);
         grace = false;
@@ -403,8 +408,8 @@ int Widget::enter(POINT point) {
     const POINT previous = frame.hover;
     frame.hover = point;
     int hit = -1;
-    if (!hovered) {
-        hovered = true;
+    if (!open_requested) {
+        open_requested = true;
         motion.set_expanded(true);
         if (space.ripple && !space.cosmic())
             ripple = 0.0F;
@@ -418,15 +423,29 @@ int Widget::enter(POINT point) {
     return hit;
 }
 void Widget::update_tooltip(int hit) {
-    if (hit >= 0 && hovered && !grace && !busy && !edit && !pressed && !target.active())
+    if (hit >= 0 && open_requested && !grace && !busy && !edit && !pressed && !target.active())
         app.tooltip.hover(window, to_client(frame.hover), space.items[hit]);
     else
         app.tooltip.dismiss(window);
 }
+void Widget::collapse() {
+    app.tooltip.dismiss(window);
+    open_requested = false;
+    frame.hover = {-1, -1};
+    motion.set_expanded(false);
+    animate();
+}
 void Widget::leave() {
     app.tooltip.dismiss(window);
     tracking = false;
-    if (!grace && hovered)
+    if (space.open_on_click) {
+        const auto previous = frame.hover;
+        frame.hover = {-1, -1};
+        if (studio::item_at(space, frame, previous) >= 0)
+            render();
+        return;
+    }
+    if (!grace && open_requested)
         grace = SetTimer(window, leave_timer, 180, nullptr) != 0;
 }
 void Widget::advance(double elapsed) {
@@ -524,6 +543,7 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
         }
         if (!moving && (arranging || std::abs(dx) >= GetSystemMetrics(SM_CXDRAG) ||
                         std::abs(dy) >= GetSystemMetrics(SM_CYDRAG))) {
+            pending_toggle = false;
             if (pressed_item >= 0 && static_cast<size_t>(pressed_item) < space.items.size()) {
                 if (studio::inside(frame, point)) {
                     if (!frame.selected[pressed_item])
@@ -546,7 +566,7 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
                     const auto returned =
                         target.run_drag([&](IDropTarget&) { studio::shell::drag(window, paths); });
                     if (returned)
-                        place_items(*returned);
+                        place_items(from_client(*returned));
                     else
                         after_operation(paths);
                     busy = false;
@@ -561,6 +581,8 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
                 render();
                 return;
             }
+            if (space.position_locked)
+                return;
             moving = true;
         }
         if (moving) {
@@ -571,18 +593,19 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
         return;
     }
     if (studio::inside(frame, point)) {
-        if (studio::on_anchor(frame, point)) {
+        const bool grip = !space.position_locked && studio::on_anchor(frame, point);
+        if (grip && !space.open_on_click) {
             app.tooltip.dismiss(window);
-            if (hovered) {
-                hovered = false;
-                motion.set_expanded(false);
+            if (open_requested) {
                 ripple = 1.f;
-                animate();
+                collapse();
             }
             SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
         } else {
             const int hit = enter(point);
             update_tooltip((keys & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON)) ? -1 : hit);
+            if (studio::toggle_target(space, frame, point, open_requested))
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
         }
         if (!tracking) {
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
@@ -925,6 +948,20 @@ bool Widget::toggle_grid() {
     render();
     return saved;
 }
+bool Widget::toggle_behavior(UINT command) {
+    const auto flag = command == menu_lock_position ? &studio::SpaceSettings::position_locked
+                                                     : &studio::SpaceSettings::open_on_click;
+    const bool value = !(space.*flag);
+    if (!app.persist(*this, [=](studio::Space& current) { current.*flag = value; }))
+        return false;
+    space.*flag = value;
+    if (command == menu_open_on_click && grace) {
+        KillTimer(window, leave_timer);
+        grace = false;
+    }
+    render();
+    return true;
+}
 void Widget::context(POINT point) {
     if (app.test)
         return;
@@ -958,6 +995,8 @@ void Widget::context(POINT point) {
     AppendMenuW(sort, checked(!space.descending), menu_ascending, studio::ui::ascending());
     AppendMenuW(sort, checked(space.descending), menu_descending, studio::ui::descending());
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sort), studio::ui::sort_menu());
+    AppendMenuW(menu, checked(space.position_locked), menu_lock_position, studio::ui::lock_position());
+    AppendMenuW(menu, checked(space.open_on_click), menu_open_on_click, studio::ui::open_on_click());
     AppendMenuW(menu, checked(space.snap_to_grid), menu_grid, studio::ui::snap_grid());
     AppendMenuW(menu, MF_STRING, menu_refresh, studio::ui::refresh());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -970,6 +1009,10 @@ void Widget::context(POINT point) {
     const auto command =
         TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, window, nullptr);
     DestroyMenu(menu);
+    if ((command == menu_lock_position || command == menu_open_on_click) && !toggle_behavior(command))
+        MessageBoxW(window, studio::ui::save_error(),
+                    command == menu_lock_position ? studio::ui::lock_position() : studio::ui::open_on_click(),
+                    MB_ICONWARNING);
     if (command == menu_grid && !toggle_grid())
         MessageBoxW(window, studio::ui::save_error(), studio::ui::snap_grid(), MB_ICONWARNING);
     if (command >= menu_order && command <= menu_descending && !order(command))
@@ -1114,6 +1157,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         moving = marquee = false;
         press_local = from_client({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
         press_screen = to_screen(press_local);
+        pending_toggle = studio::toggle_target(space, frame, press_local, open_requested);
         pressed_item = studio::item_at(space, frame, press_local);
         const bool ctrl = (wparam & MK_CONTROL) != 0, shift = (wparam & MK_SHIFT) != 0;
         delay_select = pressed_item >= 0 && frame.selected[pressed_item] && !ctrl && !shift;
@@ -1135,6 +1179,14 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
             else if (marquee) {
                 frame.marquee = {};
                 render();
+            } else if (pending_toggle) {
+                const auto release = from_client({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+                if (studio::toggle_target(space, frame, release, open_requested)) {
+                    if (open_requested)
+                        collapse();
+                    else
+                        enter(release, true);
+                }
             } else if (delay_select)
                 select_at(pressed_item, false, false);
             moving = marquee = false;
@@ -1240,10 +1292,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
                     return 0;
                 }
             }
-            hovered = false;
-            frame.hover = {-1, -1};
-            motion.set_expanded(false);
-            animate();
+            collapse();
         }
         return 0;
     case WM_DPICHANGED:
@@ -1598,8 +1647,8 @@ int test_runtime(HINSTANCE instance) {
     SendMessageW(app.control, studio::ui::language_message, 0, 0);
     if (studio::ui::english || widget.space != saved_space || app.writes)
         return 64;
-    const unsigned idle_frames = widget.frames, other_frames = other.frames;
-    if (!idle_frames || !other_frames || IsWindowVisible(widget.window))
+    const unsigned idle_frames = widget.frames;
+    if (!idle_frames || !other.frames || IsWindowVisible(widget.window))
         return 11;
     HRGN bounds_region = CreateRectRgn(0, 0, 0, 0);
     const bool region_ok = GetWindowRgn(widget.window, bounds_region) != ERROR &&
@@ -1612,8 +1661,57 @@ int test_runtime(HINSTANCE instance) {
     if (widget.timer || widget.frames != idle_frames)
         return 2;
     const LPARAM center = MAKELPARAM(widget.frame.side / 2, widget.frame.side / 2);
+    // Each click-operated space stays open independently of focus and pointer travel.
+    {
+        const auto click = [](Widget& w, LPARAM at) {
+            SendMessageW(w.window, WM_LBUTTONDOWN, MK_LBUTTON, at);
+            SendMessageW(w.window, WM_LBUTTONUP, 0, at);
+            w.advance(2.);
+        };
+        if (!widget.toggle_behavior(menu_open_on_click) || !other.toggle_behavior(menu_open_on_click) ||
+            !widget.toggle_behavior(menu_lock_position) || !app.spaces[0].position_locked ||
+            app.spaces[1].position_locked || !app.spaces[0].open_on_click || !app.spaces[1].open_on_click)
+            return 119;
+        const POINT savedPoint{widget.space.x, widget.space.y};
+        SendMessageW(widget.window, WM_MOUSEMOVE, 0, center);
+        if (widget.open_requested || widget.timer)
+            return 112;
+        const auto drag = [&](LPARAM at) {
+            SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, at);
+            SendMessageW(widget.window, WM_MOUSEMOVE, MK_LBUTTON,
+                         MAKELPARAM(GET_X_LPARAM(at) + 35, GET_Y_LPARAM(at) + 10));
+            SendMessageW(widget.window, WM_LBUTTONUP, 0, at);
+        };
+        drag(center);
+        if (widget.open_requested || widget.space.x != savedPoint.x || widget.space.y != savedPoint.y)
+            return 113;
+        click(widget, center);
+        SendMessageW(widget.window, WM_MOUSELEAVE, 0, 0);
+        SendMessageW(widget.window, WM_TIMER, leave_timer, 0);
+        click(other, center);
+        widget.advance(2.);
+        if (widget.grace || widget.motion.progress() != 1 || other.motion.progress() != 1)
+            return 114;
+        click(widget, center);
+        if (!widget.frame.selected.any() || !widget.open_requested || !other.open_requested)
+            return 115;
+        const LPARAM rim = MAKELPARAM(widget.frame.side / 2, widget.frame.side / 8);
+        drag(rim);
+        if (!widget.open_requested || widget.space.x != savedPoint.x || widget.space.y != savedPoint.y)
+            return 116;
+        click(widget, rim);
+        if (widget.motion.progress() != 0 || other.motion.progress() != 1)
+            return 117;
+        click(other, rim);
+        if (other.motion.progress() != 0)
+            return 118;
+        if (!widget.toggle_behavior(menu_lock_position) || !widget.toggle_behavior(menu_open_on_click) ||
+            !other.toggle_behavior(menu_open_on_click))
+            return 120;
+    }
+    const unsigned other_frames = other.frames;
     SendMessageW(widget.window, WM_MOUSEMOVE, 0, center);
-    if (!widget.timer || !widget.hovered)
+    if (!widget.timer || !widget.open_requested)
         return 3;
     widget.advance(0.3);
     const double mid = widget.motion.progress();
@@ -1768,6 +1866,9 @@ int test_runtime(HINSTANCE instance) {
         const auto v = studio::water::slot(widget.frame, 7, i);
         return MAKELPARAM(std::lround(widget.frame.position(v.x)), std::lround(widget.frame.position(v.y)));
     };
+    // Locking the widget must not lock file rearrangement.
+    if (!widget.toggle_behavior(menu_lock_position))
+        return 121;
     const auto from = cell(0), to = cell(1);
     SendMessageW(widget.window, WM_LBUTTONDOWN, MK_LBUTTON, from);
     SendMessageW(widget.window, WM_MOUSEMOVE, MK_LBUTTON, to);
@@ -1775,6 +1876,8 @@ int test_runtime(HINSTANCE instance) {
     if (widget.space.items[1].name != L"0" || widget.space.items[0].name != L"1" ||
         !widget.frame.selected[1] || widget.space.items != app.spaces[0].items)
         return 78;
+    if (!widget.toggle_behavior(menu_lock_position))
+        return 122;
     if (!widget.order(menu_order + static_cast<UINT>(studio::SortBy::Name)) ||
         widget.space.items.front().name != L"0" || !widget.order(menu_descending) ||
         widget.space.items.front().name != L"6" || !app.spaces[0].descending || !widget.order(menu_order) ||
@@ -1812,7 +1915,7 @@ int test_runtime(HINSTANCE instance) {
     const auto handle = studio::anchor_point(widget.frame);
     const auto grip = MAKELPARAM(handle.x, handle.y);
     SendMessageW(widget.window, WM_MOUSEMOVE, 0, grip);
-    if (widget.timer || widget.hovered || !studio::inside(widget.frame, handle))
+    if (widget.timer || widget.open_requested || !studio::inside(widget.frame, handle))
         return 25;
     const POINT old_center{widget.space.x, widget.space.y};
     app.spaces[0].tint = 4; // Simulate an editor update arriving during a drag.

@@ -33,6 +33,7 @@ struct SpaceSettings {
     Shape closed_shape, open_shape;
     TitleStyle closed_title = TitleStyle::closed(), open_title;
     bool title_below = false, snap_to_grid = false;
+    bool position_locked = false, open_on_click = false;
     int expanded_size = 392;
     int custom_rgb = -1;   // 0xRRGGBB; -1 retains the original water preset.
     int tint = 0;          // 0 blue, 1 lilac, 2 peach, 3 mint, 4 pink

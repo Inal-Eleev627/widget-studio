@@ -691,7 +691,7 @@ struct Renderer::Impl {
             canvas->BeginDraw();
             canvas->SetTransform(D2D1::Matrix3x2F::Identity());
             draw_title(s, f, false, 1.f - smooth(.02f, .24f, u));
-            if (s.cosmic()) {
+            if (s.cosmic() || s.position_locked) {
                 require(canvas->EndDraw());
                 return;
             }
@@ -873,7 +873,8 @@ struct Renderer::Impl {
             values.state.w = s.ripple ? values.state.w : 0;
             if (u < .23f) {
                 const auto grip = anchor_point(f);
-                values.pointer = {grip.x + .5f, grip.y + .5f, anchor_size(f), m / f.zoom};
+                values.pointer = {grip.x + .5f, grip.y + .5f, s.position_locked ? 0.f : anchor_size(f),
+                                  m / f.zoom};
             }
             if (s.style != SpaceStyle::Nebula) {
                 if (s.style == SpaceStyle::Nova && values.state.w > 0 && u > .06f)

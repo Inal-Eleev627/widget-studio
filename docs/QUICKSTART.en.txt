@@ -1,4 +1,4 @@
-Widget Studio 0.7.9  /  Windows x64
+Widget Studio 0.7.10  /  Windows x64
 
 Choose a style
 
@@ -56,7 +56,11 @@ Getting started
    Choose Collapsed and enable Title below shape for a desktop caption.
    In Motion or the space's right-click menu, enable Snap to desktop icon
    grid to align the base of the shape with desktop icons after dragging.
-8. Select Simulate and hover over the preview. Use the wheel to scroll rows.
+   Lock position prevents dragging the space. You can still move files.
+8. Select Simulate and hover over the preview. With Expand on click, click the
+   collapsed space to open it. Click inside the top edge away from files to
+   collapse it. Several spaces can stay open together. Set each option in
+   Motion or the space's right-click menu. Use the wheel to scroll rows.
    The bright bead on the right shows your position.
 9. New and Pending changes remain in the editor until Apply (Ctrl+S).
    When the status reads Applied, you can close the editor.
@@ -64,7 +68,7 @@ Getting started
 On your desktop
 
 Drag the small bubble at the top of a collapsed drop to reposition it.
-Hover to expand and move away to collapse. Drag files into the expanded drop.
+By default, hover to expand and move away to collapse. Drag files into the expanded drop.
 Explorer normally moves files on the same drive and copies between drives.
 Ctrl copies, Shift moves and Ctrl+Shift creates a shortcut.
 File actions take effect immediately. Operations on external references affect
