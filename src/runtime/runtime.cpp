@@ -105,6 +105,7 @@ struct Widget {
     POINT from_screen(POINT p) const { return {p.x - frame.backdrop.left, p.y - frame.backdrop.top}; }
     POINT to_screen(POINT p) const { return {p.x + frame.backdrop.left, p.y + frame.backdrop.top}; }
     void position_window(bool force);
+    void update_stacking();
     float monitor_scale = 1;
     int closed_px = 1, open_px = 1;
     Clock::time_point last_tick = Clock::now();
@@ -153,6 +154,7 @@ struct App {
     bool reloading = false;
     studio::LoadOptions load_options() const;
     std::vector<std::unique_ptr<Widget>> widgets;
+    std::vector<HWND> expanded_windows; // Explorer children, back to front.
     UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     bool tray = false;
     int desktop_size = 48;
@@ -199,6 +201,7 @@ bool Widget::matches(const studio::Space& value) const {
     return settings == space && value.items == space.items;
 }
 Widget::~Widget() {
+    std::erase(app.expanded_windows, window);
     app.tooltip.dismiss(window);
     pacer.stop();
     app.renderer.detach(window);
@@ -336,8 +339,36 @@ void Widget::position_window(bool force) {
     POINT host = host_corner;
     if (app.desktop)
         MapWindowPoints(nullptr, app.desktop, &host, 1);
-    SetWindowPos(window, app.desktop ? HWND_TOP : HWND_BOTTOM, host.x, host.y, frame.side, frame.side,
+    // Apply may recreate a collapsed space while its expanded neighbors survive.
+    HWND after = app.desktop ? HWND_TOP : HWND_BOTTOM;
+    if (!frames && app.desktop && !app.expanded_windows.empty() &&
+        GetParent(app.expanded_windows.front()) == app.desktop)
+        after = app.expanded_windows.front();
+    SetWindowPos(window, after, host.x, host.y, frame.side, frame.side,
                  SWP_NOACTIVATE | (frames ? SWP_NOZORDER : 0));
+}
+void Widget::update_stacking() {
+    // Change order once per gesture. Moving the HWND on every animation frame
+    // can expose the desktop between a position change and the DComp commit.
+    constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    if (!app.desktop) {
+        // Popup fallback: lower collapsed peers, never raise a popup over other apps.
+        if (open_requested) {
+            for (const auto& peer : app.widgets)
+                if (peer.get() != this && !peer->open_requested)
+                    SetWindowPos(peer->window, HWND_BOTTOM, 0, 0, 0, 0, flags);
+        } else
+            SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, flags);
+        return;
+    }
+    if (open_requested) {
+        app.expanded_windows.push_back(window);
+        SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, flags);
+    } else {
+        std::erase(app.expanded_windows, window);
+        if (!app.expanded_windows.empty())
+            SetWindowPos(window, app.expanded_windows.front(), 0, 0, 0, 0, flags);
+    }
 }
 void Widget::render() {
     frame.notify = window;
@@ -410,6 +441,7 @@ int Widget::enter(POINT point, bool click) {
     int hit = -1;
     if (!open_requested) {
         open_requested = true;
+        update_stacking();
         motion.set_expanded(true);
         if (space.ripple && !space.cosmic())
             ripple = 0.0F;
@@ -431,6 +463,7 @@ void Widget::update_tooltip(int hit) {
 void Widget::collapse() {
     app.tooltip.dismiss(window);
     open_requested = false;
+    update_stacking();
     frame.hover = {-1, -1};
     motion.set_expanded(false);
     animate();
@@ -1555,6 +1588,52 @@ bool desktop_alpha(const Widget& widget) {
            flags == LWA_ALPHA && alpha == 255;
 }
 
+// Both the test host and Explorer use actual sibling HWNDs. The last created space
+// initially covers the first one when their silhouettes intersect.
+int test_space_order(App& app) {
+    app.spaces.clear();
+    app.spaces.resize(2);
+    app.spaces[0].x = 400;
+    app.spaces[0].y = 380;
+    app.spaces[1].x = 570;
+    app.spaces[1].y = 380;
+    app.spaces[1].position_locked = app.spaces[1].open_on_click = true;
+    app.reload();
+    if (app.widgets.size() != 2)
+        return 123;
+    const auto above = [&](size_t index) {
+        return GetWindow(app.widgets[index]->window, GW_HWNDNEXT) == app.widgets[1 - index]->window;
+    };
+    auto& first = *app.widgets[0];
+    const POINT center{first.frame.side / 2, first.frame.side / 2};
+    first.enter(center);
+    for (int step = 0; step < 12; ++step) {
+        first.advance(.08);
+        if (!above(0))
+            return 124;
+    }
+    const HWND original = first.window;
+    const unsigned frames = first.frames;
+    // Applying a change in Studio recreates only the collapsed neighbor.
+    for (bool locked : {false, true}) {
+        app.spaces[1].position_locked = locked;
+        app.reload();
+        if (app.widgets.size() != 2 || app.widgets[0]->window != original ||
+            app.widgets[0]->frames != frames || !above(0))
+            return 125;
+    }
+    auto& second = *app.widgets[1];
+    second.enter(center, true);
+    second.advance(2.);
+    if (!above(1) || first.frame.progress != 1)
+        return 126;
+    second.collapse();
+    second.advance(2.);
+    if (!above(0) || first.frame.progress != 1 || second.frame.progress != 0)
+        return 127;
+    return 0;
+}
+
 int test_desktop(HINSTANCE instance) {
     App app(instance, true);
     if (!app.initialize())
@@ -1624,7 +1703,7 @@ int test_desktop(HINSTANCE instance) {
         if (!desktop_alpha(*widget) || widget->frames < 3 || widget->timer)
             return 44;
     }
-    return 0;
+    return test_space_order(app);
 }
 
 int test_runtime(HINSTANCE instance) {
@@ -2118,7 +2197,7 @@ int test_runtime(HINSTANCE instance) {
     app.reload();
     if (!app.widgets.empty() || app.renderer.cache_stats().layers)
         return 84;
-    return 0;
+    return test_space_order(app);
 }
 
 unsigned long long filetime_value(const FILETIME& time) {
