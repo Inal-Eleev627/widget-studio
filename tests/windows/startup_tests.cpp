@@ -177,7 +177,8 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 2 && (std::wstring(argv[1]) == L"cancel" || std::wstring(argv[1]) == L"runtime" ||
                       std::wstring(argv[1]) == L"editor"))
         return legacy_peer(argv[1]);
-    if (argc != 3 && argc != 4)
+    const bool runtime_only = argc == 5 && std::wstring_view(argv[3]) == L"--upgrade-runtime";
+    if (argc != 3 && argc != 4 && !runtime_only)
         return 1;
     desktop_name = L"StudioUpgradeTest-" + std::to_wstring(GetCurrentProcessId());
     auto original = GetThreadDesktop(GetCurrentThreadId());
@@ -188,7 +189,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!fs::create_directory(dir))
         return 21;
     fs::copy_file(argv[0], dir / L"WidgetStudio.exe");
-    fs::copy_file(argv[0], dir / L"WidgetRuntime.exe");
+    fs::copy_file(runtime_only ? argv[4] : argv[0], dir / L"WidgetRuntime.exe");
     const auto folder = dir / L"New package";
     fs::create_directory(folder);
     const auto editor = folder / L"WidgetStudio.exe";
@@ -196,8 +197,8 @@ int wmain(int argc, wchar_t** argv) {
     fs::copy_file(argv[2], folder / L"WidgetRuntime.exe");
     fs::copy(fs::path(argv[1]).parent_path() / L"assets", folder / L"assets", fs::copy_options::recursive);
     const fs::path previous = argc == 4 ? fs::path(argv[3]) : dir;
-    int result = check(editor, dir);
-    if (!result)
+    int result = runtime_only ? 0 : check(editor, dir);
+    if (!result && !runtime_only)
         result = upgrade(editor, previous, dir, true);
     if (!result)
         result = upgrade(editor, previous, dir, false);

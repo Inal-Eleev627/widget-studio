@@ -1832,6 +1832,14 @@ int test_runtime(HINSTANCE instance) {
         !app.widgets.back()->frame.selected[2048] || app.widgets.back()->frames != previous_frames ||
         app.widgets.front()->space.tint != 2)
         return 83;
+    // Applying a style alone must refresh the existing desktop space.
+    for (bool nebula_style : {true, false}) {
+        app.spaces[1].nebula = nebula_style;
+        app.reload();
+        if (app.widgets.size() != 31 || app.widgets.front()->space.nebula != nebula_style ||
+            !app.widgets.front()->frames || app.widgets.back()->window != unchanged)
+            return 105;
+    }
     app.spaces.clear();
     app.reload();
     if (!app.widgets.empty() || app.renderer.cache_stats().layers)
