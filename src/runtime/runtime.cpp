@@ -203,12 +203,16 @@ Widget::~Widget() {
         DestroyWindow(window);
 }
 bool Widget::create() {
-    DWORD style = WS_POPUP;
-    if (app.desktop)
-        style = WS_CHILD;
-    window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW, widget_class, space.name.c_str(),
-                             style, 0, 0, 1, 1, app.desktop, nullptr, app.instance, this);
+    const DWORD style = app.desktop ? WS_CHILD : WS_POPUP;
+    const DWORD extended = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW |
+                           (app.desktop ? WS_EX_LAYERED : 0);
+    window = CreateWindowExW(extended, widget_class, space.name.c_str(), style, 0, 0, 1, 1, app.desktop,
+                             nullptr, app.instance, this);
     if (!window)
+        return false;
+    // Explorer must composite the wallpaper under the entire child region,
+    // including the gaps between glyphs. DirectComposition supplies pixel alpha.
+    if (app.desktop && !SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA))
         return false;
     place();
     if (!app.test) {
@@ -300,9 +304,12 @@ void Widget::render() {
         }
         composed = false;
         SetWindowRgn(window, nullptr, FALSE);
-        auto style = GetWindowLongPtrW(window, GWL_EXSTYLE);
-        SetWindowLongPtrW(window, GWL_EXSTYLE,
-                          (style & ~static_cast<LONG_PTR>(WS_EX_NOREDIRECTIONBITMAP)) | WS_EX_LAYERED);
+        const auto style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+        const auto base = style & ~static_cast<LONG_PTR>(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED);
+        // UpdateLayeredWindow needs a fresh layered style after SetLayeredWindowAttributes.
+        if (style & WS_EX_LAYERED)
+            SetWindowLongPtrW(window, GWL_EXSTYLE, base);
+        SetWindowLongPtrW(window, GWL_EXSTYLE, base | WS_EX_LAYERED);
     }
     HBITMAP bitmap = app.renderer.draw(space, frame);
     if (!bitmap)
@@ -1437,6 +1444,15 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
     return DefWindowProcW(window, message, wparam, lparam);
 }
 
+bool desktop_alpha(const Widget& widget) {
+    BYTE alpha = 0;
+    DWORD flags = 0;
+    return widget.composed &&
+           (GetWindowLongPtrW(widget.window, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) &&
+           GetLayeredWindowAttributes(widget.window, nullptr, &alpha, &flags) &&
+           flags == LWA_ALPHA && alpha == 255;
+}
+
 int test_desktop(HINSTANCE instance) {
     App app(instance, true);
     if (!app.initialize())
@@ -1451,6 +1467,9 @@ int test_desktop(HINSTANCE instance) {
     aligned.y = 161;
     aligned.size = 104;
     aligned.expanded_size = 100;
+    auto& gas = app.spaces.back();
+    gas.nebula = gas.title_below = gas.closed_title.visible = true;
+    gas.closed_title.shadow = false;
     app.reload();
     if (app.widgets.size() != app.spaces.size())
         return 42;
@@ -1464,6 +1483,8 @@ int test_desktop(HINSTANCE instance) {
             !GetWindowRect(widget->window, &r) || r.left != widget->frame.backdrop.left ||
             r.top != widget->frame.backdrop.top)
             return 43;
+        if (!desktop_alpha(*widget) || (widget->space.title_below && IsRectEmpty(&widget->frame.caption)))
+            return 48;
         // Check real Explorer child window registration without creating a user folder.
         if (widget->space.snap_to_grid) {
             const auto grid = studio::desktop_grid(widget->work_area, GetDpiForWindow(widget->window));
@@ -1477,7 +1498,7 @@ int test_desktop(HINSTANCE instance) {
             return 45;
         widget->enter({widget->frame.side / 2, widget->frame.side / 2});
         widget->advance(2.);
-        if (!widget->composed || widget->frames < 3 || widget->timer)
+        if (!desktop_alpha(*widget) || widget->frames < 3 || widget->timer)
             return 44;
     }
     return 0;
@@ -1807,6 +1828,7 @@ int test_runtime(HINSTANCE instance) {
     app.desktop = app.control;
     app.spaces.clear();
     app.spaces.resize(32);
+    app.spaces[1].title_below = app.spaces[1].closed_title.visible = true;
     app.spaces.back().items.resize(2049, {L"Sample", L"", 0});
     app.reload();
     if (app.widgets.size() != 32)
@@ -1837,7 +1859,8 @@ int test_runtime(HINSTANCE instance) {
         app.spaces[1].nebula = nebula_style;
         app.reload();
         if (app.widgets.size() != 31 || app.widgets.front()->space.nebula != nebula_style ||
-            !app.widgets.front()->frames || app.widgets.back()->window != unchanged)
+            !app.widgets.front()->frames || app.widgets.back()->window != unchanged ||
+            !desktop_alpha(*app.widgets.front()) || IsRectEmpty(&app.widgets.front()->frame.caption))
             return 105;
     }
     app.spaces.clear();
