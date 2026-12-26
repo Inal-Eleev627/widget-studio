@@ -10,6 +10,7 @@
 #include <commctrl.h>
 #include <utility>
 #include "graphics/drop_renderer.hpp"
+#include "graphics/layout.hpp"
 #include "widgets/drop/motion.hpp"
 #include "widgets/nebula/flow.hpp"
 #include <windows.h>
@@ -97,6 +98,11 @@ struct Widget {
     studio::drop::Motion motion;
     studio::Frame frame, rest_frame;
     RECT work_area{};
+    POINT open_center{}, host_corner{}, visual_origin{};
+    POINT from_client(POINT p) const { return {p.x - visual_origin.x, p.y - visual_origin.y}; }
+    POINT to_client(POINT p) const { return {p.x + visual_origin.x, p.y + visual_origin.y}; }
+    POINT from_screen(POINT p) const { return {p.x - frame.backdrop.left, p.y - frame.backdrop.top}; }
+    POINT to_screen(POINT p) const { return {p.x + frame.backdrop.left, p.y + frame.backdrop.top}; }
     void position_window(bool force);
     float monitor_scale = 1;
     int closed_px = 1, open_px = 1;
@@ -222,7 +228,8 @@ bool Widget::create() {
         AddClipboardFormatListener(window);
         target.attach(
             window, [this] { return &space; }, [this] { folder_updated(); },
-            [this](POINT local) {
+            [this](POINT client) {
+                const POINT local = from_client(client);
                 app.tooltip.dismiss(window);
                 if (!studio::inside(frame, local))
                     return false;
@@ -270,24 +277,64 @@ void Widget::place() {
     space.y = rest.y;
     studio::set_diameters(frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space,
                           monitor_scale);
+    const auto previous = visual_origin;
     position_window(true);
-    if (old_side > 0 && old_side != frame.side && moving)
+    if (moving && old_side > 0 &&
+        (old_side != frame.side || previous.x != visual_origin.x || previous.y != visual_origin.y))
         render();
 }
 void Widget::position_window(bool force) {
-    const POINT center = studio::fit_center(frame, work_area, {space.x, space.y});
-    POINT top_left{center.x - frame.side / 2, center.y - frame.side / 2};
-    if (!force && frame.backdrop.left == top_left.x && frame.backdrop.top == top_left.y)
+    const POINT rest{space.x, space.y};
+    if (force) {
+        studio::Frame expanded{frame.side};
+        expanded.progress = 1;
+        studio::set_diameters(expanded, float(closed_px), float(open_px), &space, monitor_scale);
+        open_center = studio::fit_center(expanded, work_area, rest);
+    }
+    // Move on the same curve as the diameter, without a sudden turn on reaching an edge.
+    const float t = studio::water::spread(frame.progress);
+    POINT center{rest.x + std::lround((open_center.x - rest.x) * t),
+                 rest.y + std::lround((open_center.y - rest.y) * t)};
+    // Asymmetric contours can extend beyond both endpoint silhouettes during a morph.
+    if (t > 0 && t < 1)
+        center = studio::fit_center(frame, work_area, center);
+    const POINT corner{center.x - frame.side / 2, center.y - frame.side / 2};
+    if (!force && frame.backdrop.left == corner.x && frame.backdrop.top == corner.y)
         return;
     if (frame.hover.x >= 0 && frame.hover.y >= 0) {
-        frame.hover.x += frame.backdrop.left - top_left.x;
-        frame.hover.y += frame.backdrop.top - top_left.y;
+        frame.hover.x += frame.backdrop.left - corner.x;
+        frame.hover.y += frame.backdrop.top - corner.y;
     }
-    frame.backdrop = {top_left.x, top_left.y, top_left.x + frame.side, top_left.y + frame.side};
+    frame.backdrop = {corner.x, corner.y, corner.x + frame.side, corner.y + frame.side};
+
+    // Keep the Explorer child fixed. Moving or reordering it independently of the DComp
+    // commit can expose the desktop or show the previous pixels at the new location.
+    if (!force) {
+        if (composed)
+            visual_origin = {corner.x - host_corner.x, corner.y - host_corner.y};
+        return;
+    }
+    // Both endpoints fit in one square. Pin it to the work area on constrained axes
+    // and let the transparent margins extend outside it in visual coordinates.
+    host_corner = corner;
+    if (composed) {
+        auto pin = [side = frame.side](LONG value, LONG low, LONG high) {
+            return std::clamp(value, low, std::max(low, high - side));
+        };
+        if (moving && !motion.needs_frame()) {
+            // Keep the existing layer and hit region while dragging across an edge.
+            host_corner = {corner.x - visual_origin.x, corner.y - visual_origin.y};
+        } else {
+            host_corner = {pin(rest.x - frame.side / 2, work_area.left, work_area.right),
+                           pin(rest.y - frame.side / 2, work_area.top, work_area.bottom)};
+        }
+    }
+    visual_origin = {corner.x - host_corner.x, corner.y - host_corner.y};
+    POINT host = host_corner;
     if (app.desktop)
-        MapWindowPoints(nullptr, app.desktop, &top_left, 1);
-    SetWindowPos(window, app.desktop ? HWND_TOP : HWND_BOTTOM, top_left.x, top_left.y, frame.side, frame.side,
-                 SWP_NOACTIVATE);
+        MapWindowPoints(nullptr, app.desktop, &host, 1);
+    SetWindowPos(window, app.desktop ? HWND_TOP : HWND_BOTTOM, host.x, host.y, frame.side, frame.side,
+                 SWP_NOACTIVATE | (frames ? SWP_NOZORDER : 0));
 }
 void Widget::render() {
     frame.notify = window;
@@ -298,11 +345,12 @@ void Widget::render() {
     position_window(false);
     frame.ripple = ripple;
     if (composed) {
-        if (app.renderer.present(window, space, frame)) {
+        if (app.renderer.present(window, space, frame, visual_origin)) {
             ++frames;
             return;
         }
         composed = false;
+        visual_origin = {};
         SetWindowRgn(window, nullptr, FALSE);
         const auto style = GetWindowLongPtrW(window, GWL_EXSTYLE);
         const auto base = style & ~static_cast<LONG_PTR>(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED);
@@ -321,7 +369,10 @@ void Widget::render() {
         POINT source{};
         SIZE size{frame.side, frame.side};
         BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        if (UpdateLayeredWindow(window, screen, nullptr, &size, memory, &source, 0, &blend, ULW_ALPHA))
+        POINT destination{frame.backdrop.left, frame.backdrop.top};
+        if (app.desktop)
+            MapWindowPoints(nullptr, app.desktop, &destination, 1);
+        if (UpdateLayeredWindow(window, screen, &destination, &size, memory, &source, 0, &blend, ULW_ALPHA))
             ++frames;
         SelectObject(memory, previous);
         DeleteDC(memory);
@@ -368,7 +419,7 @@ int Widget::enter(POINT point) {
 }
 void Widget::update_tooltip(int hit) {
     if (hit >= 0 && hovered && !grace && !busy && !edit && !pressed && !target.active())
-        app.tooltip.hover(window, frame.hover, space.items[hit]);
+        app.tooltip.hover(window, to_client(frame.hover), space.items[hit]);
     else
         app.tooltip.dismiss(window);
 }
@@ -464,8 +515,7 @@ void Widget::place_items(POINT point) {
 }
 void Widget::pointer_move(POINT point, WPARAM keys) {
     if (pressed && (keys & MK_LBUTTON)) {
-        POINT screen = point;
-        ClientToScreen(window, &screen);
+        const POINT screen = to_screen(point);
         const int dx = screen.x - press_screen.x, dy = screen.y - press_screen.y;
         if (marquee) {
             selection.rectangle(frame, static_cast<int>(space.items.size()), press_local, point);
@@ -772,7 +822,7 @@ void Widget::begin_rename() {
                                           static_cast<int>(it - space.items.begin()));
     POINT pt{static_cast<LONG>(frame.position(slot.x)),
              static_cast<LONG>(frame.position(slot.y + 45 * slot.scale))};
-    ClientToScreen(window, &pt);
+    pt = to_screen(pt);
     const int width = std::clamp(frame.side / 2, 180, 360);
     edit = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_CLIENTEDGE, L"EDIT", value.c_str(),
                            WS_POPUP | ES_AUTOHSCROLL, pt.x - width / 2, pt.y, width, 30, window, nullptr,
@@ -818,7 +868,7 @@ void Widget::end_rename(bool commit) {
 void Widget::resume_hover() {
     POINT p{};
     GetCursorPos(&p);
-    ScreenToClient(window, &p);
+    p = from_screen(p);
     if (studio::inside(frame, p))
         pointer_move(p, 0);
     else
@@ -882,8 +932,7 @@ void Widget::context(POINT point) {
     if (keyboard)
         point = {space.x, space.y};
     else {
-        POINT local = point;
-        ScreenToClient(window, &local);
+        const POINT local = from_screen(point);
         const int i = studio::item_at(space, frame, local);
         if (i < 0 || !frame.selected[i])
             select_at(i, false, false);
@@ -1023,13 +1072,13 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         return MA_ACTIVATE;
     case WM_NCHITTEST: {
         POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        ScreenToClient(window, &point);
+        point = from_screen(point);
         return studio::inside(frame, point) ? HTCLIENT : HTTRANSPARENT;
     }
     case WM_MOUSEWHEEL: {
         app.tooltip.dismiss(window);
         POINT p{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        ScreenToClient(window, &p);
+        p = from_screen(p);
         if (!edit && !busy && !pressed && studio::inside(frame, p) &&
             frame.wheel(GET_WHEEL_DELTA_WPARAM(wparam), static_cast<int>(space.items.size()))) {
             frame.hover = p;
@@ -1039,14 +1088,14 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     }
     case WM_MOUSEMOVE:
-        pointer_move({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)}, wparam);
+        pointer_move(from_client({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)}), wparam);
         return 0;
     case WM_MOUSELEAVE:
         leave();
         return 0;
     case WM_LBUTTONDBLCLK: {
         app.tooltip.dismiss(window);
-        const int i = studio::item_at(space, frame, {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+        const int i = studio::item_at(space, frame, from_client({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)}));
         if (i >= 0 && !busy) {
             if (!frame.selected[i])
                 select_at(i, false, false);
@@ -1063,14 +1112,14 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         focus_window();
         pressed = true;
         moving = marquee = false;
-        press_local = press_screen = {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        press_local = from_client({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+        press_screen = to_screen(press_local);
         pressed_item = studio::item_at(space, frame, press_local);
         const bool ctrl = (wparam & MK_CONTROL) != 0, shift = (wparam & MK_SHIFT) != 0;
         delay_select = pressed_item >= 0 && frame.selected[pressed_item] && !ctrl && !shift;
         if (!delay_select)
             select_at(pressed_item, ctrl, shift);
         selection.before = frame.selected;
-        ClientToScreen(window, &press_screen);
         origin = {space.x, space.y};
         SetCapture(window);
         return 0;
@@ -1080,7 +1129,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
             pressed = false;
             if (arranging) {
                 arranging = false;
-                place_items({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+                place_items(from_client({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)}));
             } else if (moving)
                 save_position();
             else if (marquee) {
@@ -1504,8 +1553,9 @@ int test_desktop(HINSTANCE instance) {
     for (auto& widget : app.widgets) {
         RECT r{};
         if (IsWindowVisible(widget->window) || GetParent(widget->window) != app.desktop ||
-            !GetWindowRect(widget->window, &r) || r.left != widget->frame.backdrop.left ||
-            r.top != widget->frame.backdrop.top)
+            !GetWindowRect(widget->window, &r) ||
+            r.left + widget->visual_origin.x != widget->frame.backdrop.left ||
+            r.top + widget->visual_origin.y != widget->frame.backdrop.top)
             return 43;
         if (!desktop_alpha(*widget) || (widget->space.title_below && IsRectEmpty(&widget->frame.caption)))
             return 48;
@@ -1514,8 +1564,8 @@ int test_desktop(HINSTANCE instance) {
             const auto grid = studio::desktop_grid(widget->work_area, GetDpiForWindow(widget->window));
             const auto point = studio::bottom_point(widget->rest_frame);
             if (grid.step.x <= 0 || grid.step.y <= 0 ||
-                (r.left + point.x - grid.origin.x) % grid.step.x ||
-                (r.top + point.y - grid.origin.y) % grid.step.y)
+                (widget->frame.backdrop.left + point.x - grid.origin.x) % grid.step.x ||
+                (widget->frame.backdrop.top + point.y - grid.origin.y) % grid.step.y)
                 return 46;
         }
         if (!widget->target.attach(widget->window, []() -> studio::Space* { return nullptr; }, [] {}))
@@ -1796,10 +1846,13 @@ int test_runtime(HINSTANCE instance) {
     if (!widget.toggle_grid() || !app.spaces[0].snap_to_grid || app.spaces[0].tint != 4)
         return 94;
     const auto& box = widget.frame.caption;
+    POINT caption{widget.frame.backdrop.left + (box.left + box.right) / 2,
+                  widget.frame.backdrop.top + box.top + 2};
+    ScreenToClient(widget.window, &caption);
     HRGN clip = CreateRectRgn(0, 0, 0, 0);
     const bool included = !IsRectEmpty(&box) && box.bottom <= widget.frame.side &&
                           GetWindowRgn(widget.window, clip) != ERROR &&
-                          PtInRegion(clip, (box.left + box.right) / 2, box.top + 2);
+                          PtInRegion(clip, caption.x, caption.y);
     DeleteObject(clip);
     if (!included || studio::inside(widget.frame, {widget.frame.side / 2, box.top + 2}))
         return 95;
@@ -1854,6 +1907,70 @@ int test_runtime(HINSTANCE instance) {
     if (other.timer || other.frames != nebula_frames || other.frame.nebula_time != nebula_time)
         return 103;
     app.desktop = app.control;
+    // Two Explorer siblings at the top edge, one closing while the other opens.
+    {
+        studio::Space eclipse;
+        eclipse.style = studio::SpaceStyle::Eclipse;
+        eclipse.size = 82;
+        eclipse.expanded_size = 380;
+        eclipse.duration = 400;
+        eclipse.y = widget.work_area.top;
+        eclipse.x = widget.work_area.right - 540;
+        Widget closing(app, eclipse, 0);
+        eclipse.x = widget.work_area.right - 116;
+        Widget right(app, eclipse, 1);
+        if (!closing.create() || !right.create())
+            return 106;
+        closing.motion.set_expanded(true);
+        closing.advance(1.);
+        closing.motion.set_expanded(false);
+        right.motion.set_expanded(true);
+        const RECT rest = right.frame.backdrop;
+        RECT host{};
+        GetWindowRect(right.window, &host);
+        if (host.right - host.left != right.frame.side || host.bottom - host.top != right.frame.side)
+            return 111;
+        const HWND previous = GetWindow(right.window, GW_HWNDPREV);
+        auto expanded = right.frame;
+        expanded.progress = 1;
+        studio::set_diameters(expanded, float(right.closed_px), float(right.open_px), &right.space,
+                              right.monitor_scale);
+        const POINT initialCenter{right.space.x, right.space.y};
+        const POINT end = studio::fit_center(expanded, right.work_area, initialCenter);
+        // 400 ms opening and 320 ms closing at 165 Hz, including the final partial step.
+        constexpr int opening = 66, closing_steps = 53;
+        for (int step = 0; step < opening + closing_steps; ++step) {
+            if (step == opening)
+                right.motion.set_expanded(false);
+            const auto before = right.frames;
+            closing.advance(1. / 165);
+            right.advance(1. / 165);
+            RECT current{};
+            if (!GetWindowRect(right.window, &current) || !EqualRect(&host, &current) ||
+                GetWindow(right.window, GW_HWNDPREV) != previous || !desktop_alpha(right) ||
+                right.frames != before + 1)
+                return 107;
+            const auto& f = right.frame;
+            const float t = studio::water::spread(f.progress);
+            const POINT disk{f.backdrop.left + f.side / 2, f.backdrop.top + f.side / 2};
+            if (std::abs(disk.x - std::lerp(float(initialCenter.x), float(end.x), t)) > 1 ||
+                std::abs(disk.y - std::lerp(float(initialCenter.y), float(end.y), t)) > 1)
+                return 108;
+            const auto local = right.from_client({disk.x - host.left, disk.y - host.top});
+            const auto region = CreateRectRgn(0, 0, 0, 0);
+            const bool hit = region && GetWindowRgn(right.window, region) != ERROR &&
+                             PtInRegion(region, disk.x - host.left, disk.y - host.top) &&
+                             !PtInRegion(region, 1, 1);
+            if (region)
+                DeleteObject(region);
+            if (!hit || local.x != f.side / 2 || local.y != f.side / 2 ||
+                SendMessageW(right.window, WM_NCHITTEST, 0, MAKELPARAM(disk.x, disk.y)) != HTCLIENT ||
+                SendMessageW(right.window, WM_NCHITTEST, 0, MAKELPARAM(host.left + 1, host.top + 1)) != HTTRANSPARENT)
+                return 109;
+        }
+        if (!EqualRect(&rest, &right.frame.backdrop))
+            return 110;
+    }
     app.spaces.clear();
     app.spaces.resize(32);
     app.spaces[1].title_below = app.spaces[1].closed_title.visible = true;

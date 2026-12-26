@@ -960,7 +960,7 @@ struct Renderer::Impl {
              side, side, textures, ARRAYSIZE(textures));
         content(s, f);
     }
-    void present(HWND window, const Space& s, const Frame& f) {
+    void present(HWND window, const Space& s, const Frame& f, POINT origin) {
         if (!compositor) {
             ComPtr<IDXGIDevice> dxgi;
             require(device.As(&dxgi));
@@ -1002,11 +1002,13 @@ struct Renderer::Impl {
             layer.height = height;
             layer.spread = -1.f;
         }
-        if (layer.left != bounds.left || layer.top != bounds.top) {
-            require(layer.visual->SetOffsetX(static_cast<float>(bounds.left)));
-            require(layer.visual->SetOffsetY(static_cast<float>(bounds.top)));
-            layer.left = bounds.left;
-            layer.top = bounds.top;
+        const LONG left = origin.x + bounds.left, top = origin.y + bounds.top;
+        if (layer.left != left || layer.top != top) {
+            require(layer.visual->SetOffsetX(static_cast<float>(left)));
+            require(layer.visual->SetOffsetY(static_cast<float>(top)));
+            layer.left = left;
+            layer.top = top;
+            layer.spread = -1.f;
         }
         POINT offset{};
         ComPtr<IDXGISurface> surface_update;
@@ -1033,12 +1035,14 @@ struct Renderer::Impl {
         for (int i = 0; i < 128; ++i) {
             const float radius = f.custom ? f.contour[i] : std::lerp(water::rest[i], water::open[i], spread);
             const float r = radius * f.zoom * side / 800.f + 1;
-            outline[i] = {std::lround(side * .5f + rays[i].x * r),
-                          std::lround(side * .5f + rays[i].y * r)};
+            outline[i] = {origin.x + std::lround(side * .5f + rays[i].x * r),
+                          origin.y + std::lround(side * .5f + rays[i].y * r)};
         }
         HRGN region = CreatePolygonRgn(outline, 128, WINDING);
         if (region && !IsRectEmpty(&caption_bounds)) {
-            const auto text_region = CreateRectRgnIndirect(&caption_bounds);
+            RECT caption = caption_bounds;
+            OffsetRect(&caption, origin.x, origin.y);
+            const auto text_region = CreateRectRgnIndirect(&caption);
             const bool ok = text_region && CombineRgn(region, region, text_region, RGN_OR) != ERROR;
             if (text_region)
                 DeleteObject(text_region);
@@ -1047,7 +1051,8 @@ struct Renderer::Impl {
                 throw E_FAIL;
             }
         }
-        if (!region || !SetWindowRgn(window, region, TRUE)) {
+        // DirectComposition already owns the pixels. Only update the native hit region.
+        if (!region || !SetWindowRgn(window, region, FALSE)) {
             if (region)
                 DeleteObject(region);
             throw E_FAIL;
@@ -1122,13 +1127,13 @@ void Renderer::detach(HWND window) {
         }
     }
 }
-bool Renderer::present(HWND window, const Space& space, const Frame& frame) {
+bool Renderer::present(HWND window, const Space& space, const Frame& frame, POINT origin) {
     if (!window || frame.side <= 0 || frame.side > 8192)
         return false;
     try {
         if (!p)
             p = std::make_unique<Impl>();
-        p->present(window, space, frame);
+        p->present(window, space, frame, origin);
         return true;
     } catch (HRESULT hr) {
         std::fwprintf(stderr, L"DirectComposition failed (0x%08lX)\n", static_cast<unsigned long>(hr));

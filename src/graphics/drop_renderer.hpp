@@ -66,7 +66,7 @@ class Renderer {
     HBITMAP draw(const Space& space, const Frame& frame);
     // Borrowed until the next render. Deselect it before returning to the message loop.
     HBITMAP draw_transient(const Space& space, const Frame& frame);
-    bool present(HWND window, const Space& space, const Frame& frame);
+    bool present(HWND window, const Space& space, const Frame& frame, POINT origin = {});
     void detach(HWND window);
     void reset_background();
     bool software() const;
