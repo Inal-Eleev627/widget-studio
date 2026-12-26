@@ -1,4 +1,11 @@
-Widget Studio 0.7.5  /  Windows x64
+Widget Studio 0.7.6  /  Windows x64
+
+Choose a style
+
+Select a space and open the list at the top right. Choose Drop, Nebula,
+Nova or Eclipse and click Apply. When expanded, Nova shimmers along the rim
+and energy arcs. Eclipse has a shimmering rim and a slow pulse of light.
+Use Shimmer strength under Style to adjust the intensity.
 
 Turn a folder into a drop
 
