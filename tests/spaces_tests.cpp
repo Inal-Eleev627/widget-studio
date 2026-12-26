@@ -50,7 +50,7 @@ int main() {
     check(spaces.size() == 3, "three defaults");
     check(spaces[0].name == L"Студия" && spaces[0].items.size() == 9, "starter set");
     check(spaces[1].tint == 2 && spaces[2].tint == 3, "default tints");
-    check(std::none_of(spaces.begin(), spaces.end(), [](const auto& space) { return space.nebula; }),
+    check(std::none_of(spaces.begin(), spaces.end(), [](const auto& space) { return space.cosmic(); }),
           "existing spaces use the drop style by default");
     for (int i = 0; i < 9; ++i) {
         const auto& item = spaces[0].items[static_cast<std::size_t>(i)];
@@ -85,20 +85,46 @@ int main() {
     {
         const auto styles_config = directory / L"styles.ini";
         auto styles = studio::defaults();
-        styles[1].nebula = true;
+        styles[1].style = studio::SpaceStyle::Nebula;
         styles[1].closed_shape = studio::Shape::infinity();
         styles[1].ripple = false;
-        styles[2].nebula = true;
+        styles[2].style = studio::SpaceStyle::Nova;
         styles[2].open_shape = studio::Shape::infinity();
         check(studio::save_spaces(styles, styles_config) &&
                   studio::load_spaces(styles_config) == styles,
-              "independent nebula style and inward flow survive save and reload");
-        check(WritePrivateProfileStringW(L"space.1", L"nebula", nullptr, styles_config.c_str()),
-              "simulate legacy space without a style key");
+              "independent cosmic styles and inward flow survive save and reload");
+        check(WritePrivateProfileStringW(L"space.1", L"style", nullptr, styles_config.c_str()),
+              "simulate legacy nebula space");
         auto legacy_styles = studio::load_spaces(styles_config);
-        check(!legacy_styles[1].nebula && !legacy_styles[1].ripple && legacy_styles[2].nebula &&
+        check(legacy_styles[1].style == studio::SpaceStyle::Nebula && !legacy_styles[1].ripple &&
+                  legacy_styles[2].style == studio::SpaceStyle::Nova &&
                   legacy_styles[1].items == styles[1].items && legacy_styles[1].id == styles[1].id,
-              "legacy style defaults to drop without changing contents, identity or motion setting");
+              "legacy nebula key preserves contents, identity and motion setting");
+        check(WritePrivateProfileStringW(L"space.1", L"nebula", nullptr, styles_config.c_str()) &&
+                  studio::load_spaces(styles_config)[1].style == studio::SpaceStyle::Drop,
+              "legacy space without either style key defaults to drop");
+        for (auto style : {studio::SpaceStyle::Drop, studio::SpaceStyle::Nebula,
+                           studio::SpaceStyle::Nova, studio::SpaceStyle::Eclipse}) {
+            styles[1].style = style;
+            check(studio::save_spaces(styles, styles_config) &&
+                      studio::load_spaces(styles_config) == styles,
+                  "each style round trips without changing the space");
+            check(styles[1].cosmic() == (style != studio::SpaceStyle::Drop),
+                  "all cosmic styles share behavior");
+        }
+        check(WritePrivateProfileStringW(L"space.1", L"style", L"drop", styles_config.c_str()) &&
+                  WritePrivateProfileStringW(L"space.1", L"nebula", L"1", styles_config.c_str()) &&
+                  studio::load_spaces(styles_config)[1].style == studio::SpaceStyle::Drop,
+              "explicit drop style takes precedence over legacy nebula key");
+        bool valid_style = true;
+        check(WritePrivateProfileStringW(L"space.1", L"style", L"unknown", styles_config.c_str()),
+              "simulate invalid stored style");
+        studio::load_spaces(styles_config, &valid_style);
+        check(!valid_style, "reject invalid stored style");
+        styles[1].style = static_cast<studio::SpaceStyle>(-1);
+        check(!studio::save_spaces(styles, styles_config), "reject negative style value");
+        styles[1].style = static_cast<studio::SpaceStyle>(4);
+        check(!studio::save_spaces(styles, styles_config), "reject unknown style value");
     }
     {
         studio::Space sorted;

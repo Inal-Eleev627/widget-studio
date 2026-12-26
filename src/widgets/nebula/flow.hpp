@@ -4,7 +4,7 @@
 
 namespace studio::nebula {
 inline bool enabled(const SpaceSettings& space, double progress) {
-    return space.nebula && space.ripple && space.blur > 0 && progress > 0;
+    return space.cosmic() && space.ripple && space.blur > 0 && progress > 0;
 }
 
 // Transitions run at display cadence. Only the settled gas is limited to 30 Hz.

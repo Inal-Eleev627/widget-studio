@@ -88,7 +88,7 @@ int main() {
         Frame f{800, 1};
         configure_icons(f, s, 392, 1, 48);
         const auto water_plan = f.grid.plan;
-        s.nebula = true;
+        s.style = SpaceStyle::Nebula;
         set_diameters(f, 290, 768, &s);
         configure_icons(f, s, 392, 1, 48);
         expect(f.custom && f.grid.plan != water_plan, "Nebula has its own cloud and content boundaries");
@@ -98,6 +98,18 @@ int main() {
             const POINT hit{std::lround(p.x), std::lround(p.y)};
             expect(inside(f, hit), "Nebula grid remains clickable");
         }
+        for (auto style : {SpaceStyle::Nova, SpaceStyle::Eclipse}) {
+            const auto prior = f.grid.plan;
+            s.style = style;
+            set_diameters(f, 290, 768, &s);
+            configure_icons(f, s, 392, 1, 48);
+            expect(f.custom && f.grid.plan != prior, "Style change invalidates the solar icon plan");
+            expect(f.grid.columns == 3 && f.grid.rows == 2, "Solar files fit in two centered rows");
+            for (auto p : f.grid.plan->slots)
+                expect(std::hypot(p.x - 400, p.y - 400) < 260 && f.grid.plan->fits(f.grid, p),
+                       "Icons clear the corona");
+        }
+        s.style = SpaceStyle::Nebula;
         s.open_shape = Shape::infinity();
         s.items.resize(85);
         check_contour(s);

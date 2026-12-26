@@ -19,12 +19,15 @@ struct Span {
 struct Outline {
     std::array<ShapePoint, 128> edge;
     float top = 800, bottom = 0;
-    explicit Outline(const Shape& shape, bool cosmic) {
+    explicit Outline(const Shape& shape, SpaceStyle material) {
         const bool custom = shape.custom();
+        const bool cloud = material == SpaceStyle::Nebula;
+        // Keep text and hit cells on the disk, away from the luminous loops.
+        const float inset = cloud && shape.stroke.empty() ? .86f : title_radius_scale(material);
         for (int i = 0; i < 128; ++i) {
             const auto theta = i * std::numbers::pi_v<float> / 64;
-            const auto boundary = cosmic ? 384.f * nebula::open[i] / nebula::open_extent : water::open[i];
-            const float inset = cosmic && shape.stroke.empty() ? .86f : 1.f;
+            const auto boundary = cloud ? 384.f * nebula::open[i] / nebula::open_extent :
+                                  material == SpaceStyle::Drop ? water::open[i] : 384.f;
             const auto r = (custom ? 384.f * shape.radii[i] : boundary) * inset;
             edge[i] = {400.f + r * std::cos(theta), 400.f + r * std::sin(theta)};
             top = std::min(top, edge[i].y);
@@ -108,7 +111,7 @@ Box title_box(const IconPlan& plan, const Outline& outline) {
     if (!style.visible || plan.name.empty())
         return {};
     const auto [width, height] = measure(plan.name, style);
-    if (!plan.nebula && !plan.shape.custom() && style == TitleStyle{}) {
+    if (plan.material == SpaceStyle::Drop && !plan.shape.custom() && style == TitleStyle{}) {
         const float half = std::min(width * .55f, 178.f);
         return {398 - half, 116, 398 + half, 180};
     }
@@ -117,8 +120,9 @@ Box title_box(const IconPlan& plan, const Outline& outline) {
                               ? 384.f * *std::min_element(plan.shape.radii.begin(), plan.shape.radii.end())
                               : 330.f;
     float scale = std::min({1.f, 633.6f / width, minimum * .8f / height});
+    const float span = 7.68f * title_radius_scale(plan.material);
     auto box = [&](float t) {
-        const float x = 400 + (style.x - 50) * 7.68f * t, y = 400 + (style.y - 50) * 7.68f * t;
+        const float x = 400 + (style.x - 50) * span * t, y = 400 + (style.y - 50) * span * t;
         return Box{x - width * scale * .5f, y - height * scale * .5f, x + width * scale * .5f,
                    y + height * scale * .5f};
     };
@@ -248,7 +252,7 @@ int IconPlan::stop(int offset) const {
                             starts.begin());
 }
 bool IconPlan::fits(const IconGrid& g, ShapePoint center) const {
-    return Outline(shape, nebula).contains(cell(g, center), rim, reserve(title));
+    return Outline(shape, material).contains(cell(g, center), rim, reserve(title));
 }
 
 void prepare_grid(IconGrid& grid, const Space& space, float open_pixels, float pixels_per_dip,
@@ -262,17 +266,17 @@ void prepare_grid(IconGrid& grid, const Space& space, float open_pixels, float p
     const float unit = 768.f / std::max(1.f, std::round(open_pixels / pixels_per_dip * 256.f) / 256.f);
     if (const auto& p = grid.plan; p && p->unit == unit && p->dip == dip && p->count == count &&
                                    p->shape == space.open_shape && p->style == space.open_title &&
-                                   p->nebula == space.nebula && p->name == space.name)
+                                   p->material == space.style && p->name == space.name)
         return;
     auto plan = std::make_shared<IconPlan>();
     plan->unit = unit;
     plan->dip = dip;
     plan->count = count;
     plan->shape = space.open_shape;
-    plan->nebula = space.nebula;
+    plan->material = space.style;
     plan->style = space.open_title;
     plan->name = space.name;
-    const Outline outline(plan->shape, plan->nebula);
+    const Outline outline(plan->shape, plan->material);
     plan->title = title_box(*plan, outline);
     auto title = reserve(plan->title);
     if (!title.empty() &&
@@ -296,11 +300,12 @@ void prepare_grid(IconGrid& grid, const Space& space, float open_pixels, float p
     auto rows = build(1);
     // Keep the default collection clear of the two bright diagonal lobes.
     // Explicit icon sizes and hand-drawn shapes still use the full packing algorithm.
-    if (space.nebula && !space.open_shape.custom() && space.icon_mode == IconMode::Desktop &&
+    if (space.cosmic() && !space.open_shape.custom() && space.icon_mode == IconMode::Desktop &&
         count > 0 && rows.slots.size() <= 6) {
         const auto original = g;
         const int visible = std::min(count, 6);
-        for (int step = 0; step <= 12; ++step) {
+        const int steps = space.style == SpaceStyle::Nebula ? 12 : 20;
+        for (int step = 0; step <= steps; ++step) {
             metrics(1.f - step * .025f);
             auto centered = compact(outline, g, title, visible, true);
             if (!centered.slots.empty()) {
@@ -332,8 +337,8 @@ void prepare_grid(IconGrid& grid, const Space& space, float open_pixels, float p
     }
     if (count > static_cast<int>(rows.slots.size())) {
         scroll_track(*plan, outline, title);
-    } else if (count > 0 && (space.nebula || count < static_cast<int>(rows.slots.size()))) {
-        auto centered = compact(outline, g, title, count, space.nebula);
+    } else if (count > 0 && (space.cosmic() || count < static_cast<int>(rows.slots.size()))) {
+        auto centered = compact(outline, g, title, count, space.cosmic());
         if (!centered.slots.empty())
             rows = std::move(centered);
     }

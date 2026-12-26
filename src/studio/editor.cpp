@@ -71,6 +71,9 @@ enum Action {
     ResetTint,
     DropStyle,
     NebulaStyle,
+    NovaStyle,
+    EclipseStyle,
+    StyleMenu,
     InfinityShape,
     ShapePresetFirst = 100,
     IconFirst = 120,
@@ -252,7 +255,10 @@ struct Model {
 struct Editor {
     Model model;
     studio::Renderer renderer;
-    std::unique_ptr<Bitmap> landscape, nebula_sky, nebula_icon;
+    std::unique_ptr<Bitmap> landscape, nebula_sky;
+    std::array<std::unique_ptr<Bitmap>, 4> style_thumbnails;
+    bool style_menu_open = false;
+    int style_menu_index = 0;
     std::unique_ptr<Bitmap> brand{Bitmap::FromHICON(studio::app_icon(GetModuleHandleW(nullptr), 48, 48))};
     HWND window = nullptr, edit = nullptr;
     HWND numeric_edit = nullptr;
@@ -324,7 +330,6 @@ struct Editor {
         if (image->GetLastStatus() == Ok)
             landscape = std::move(image);
         nebula_sky = std::make_unique<Bitmap>((asset.parent_path() / L"nebula-sky.png").c_str());
-        nebula_icon = std::make_unique<Bitmap>((asset.parent_path() / L"nebula-rest.png").c_str());
     }
     RectF numeric_rect(NumericField field) const {
         switch (field) {
@@ -539,27 +544,104 @@ struct Editor {
         if (!visible)
             g.DrawLine(&p, x, y + 18, x + 24, y - 3);
     }
-    unsigned tint_color(int tint, int custom, bool nebula = false) const {
-        constexpr unsigned colors[]{0x7ab8ee, 0xb3a0e9, 0xf5b89f, 0x71d9bf, 0xf49ab9};
-        return custom < 0 ? (nebula && tint == 0 ? 0xb671d9 : colors[std::clamp(tint, 0, 4)])
-                          : static_cast<unsigned>(custom);
+    static const wchar_t* style_name(studio::SpaceStyle style) {
+        switch (style) {
+        case studio::SpaceStyle::Nebula: return studio::ui::nebula();
+        case studio::SpaceStyle::Nova: return studio::ui::nova();
+        case studio::SpaceStyle::Eclipse: return studio::ui::eclipse();
+        default: return studio::ui::drop();
+        }
     }
-    void small_drop(Graphics& g, RectF r, int tint, int custom = -1, bool nebula = false) {
-        if (nebula && nebula_icon->GetWidth()) {
-            const auto saved = g.Save();
-            GraphicsPath disc;
-            disc.AddEllipse(r);
-            g.SetClip(&disc, CombineModeIntersect);
-            g.DrawImage(nebula_icon.get(), r, 54, 6, 228, 228, UnitPixel);
-            g.Restore(saved);
+    unsigned tint_color(int tint, int custom, studio::SpaceStyle style = studio::SpaceStyle::Drop) const {
+        constexpr unsigned colors[]{0x7ab8ee, 0xb3a0e9, 0xf5b89f, 0x71d9bf, 0xf49ab9};
+        if (custom >= 0)
+            return static_cast<unsigned>(custom);
+        if (tint == 0) {
+            if (style == studio::SpaceStyle::Nebula) return 0xb671d9;
+            if (style == studio::SpaceStyle::Nova) return 0x69afff;
+            if (style == studio::SpaceStyle::Eclipse) return 0xff9b42;
+        }
+        return colors[std::clamp(tint, 0, 4)];
+    }
+    void small_drop(Graphics& g, RectF r, studio::SpaceStyle style, int tint = 0, int custom = -1) {
+        if (style == studio::SpaceStyle::Drop && (tint != 0 || custom >= 0)) {
+            r.Inflate(-6.f, -6.f);
+            LinearGradientBrush b(r, color(tint_color(tint, custom)), color(0x223952), 45.f);
+            g.FillEllipse(&b, r);
+            Pen rim(color(0xe0f3ff, 190), 1.6f);
+            g.DrawEllipse(&rim, r);
+            Pen glint(color(0xffffff, 110), 2.5f);
+            g.DrawArc(&glint, r.X + 4, r.Y + 4, r.Width - 9, r.Height - 9, 200, 70);
             return;
         }
-        LinearGradientBrush b(r, color(tint_color(tint, custom, nebula)), color(0x223952), 45.f);
-        g.FillEllipse(&b, r);
-        Pen rim(color(0xe0f3ff, 190), 1.6f);
-        g.DrawEllipse(&rim, r);
-        Pen glint(color(0xffffff, 110), 2.5f);
-        g.DrawArc(&glint, r.X + 4, r.Y + 4, r.Width - 9, r.Height - 9, 200, 70);
+        auto& thumbnail = style_thumbnails[static_cast<size_t>(style)];
+        if (!thumbnail) {
+            studio::Space sample;
+            sample.style = style;
+            sample.closed_title.visible = sample.open_title.visible = false;
+            studio::Frame frame;
+            frame.side = 128;
+            studio::set_diameters(frame, 94.f, 112.f, &sample);
+            const HBITMAP image = renderer.draw(sample, frame);
+            if (image) {
+                BITMAP info{};
+                if (GetObjectW(image, sizeof(info), &info)) {
+                    Bitmap source(frame.side, frame.side, info.bmWidthBytes, PixelFormat32bppPARGB,
+                                  static_cast<BYTE*>(info.bmBits));
+                    thumbnail = std::make_unique<Bitmap>(frame.side, frame.side, PixelFormat32bppPARGB);
+                    Graphics layer(thumbnail.get());
+                    layer.DrawImage(&source, 0, 0, frame.side, frame.side);
+                }
+                DeleteObject(image);
+            }
+        }
+        if (thumbnail)
+            g.DrawImage(thumbnail.get(), r);
+    }
+    void paint_style_selector(Graphics& g) {
+        const auto selected = model.current().style;
+        shape(g, {1268, 67, 379, 51}, color(0x303743), 12,
+              style_menu_open ? blue : color(0x485261));
+        small_drop(g, {1279, 70, 46, 46}, selected);
+        text(g, style_name(selected), {1338, 68, 258, 49}, 22, ink, true);
+        text(g, style_menu_open ? L"⌃" : L"⌄", {1603, 67, 32, 49}, 24, blue, false,
+             StringAlignmentCenter);
+        hit({1268, 67, 379, 51}, StyleMenu);
+    }
+    void paint_style_menu(Graphics& g) {
+        if (!style_menu_open)
+            return;
+        // Paint last and intercept input before the controls covered by the popup.
+        shape(g, {1268, 126, 379, 264}, color(0x080c13, 110), 13);
+        shape(g, {1268, 122, 379, 264}, color(0x252d39), 13, color(0x566579));
+        for (int i = 0; i < 4; ++i) {
+            const RectF row{1275, 129.f + 62 * i, 365, 60};
+            const auto style = static_cast<studio::SpaceStyle>(i);
+            const bool active = model.current().style == style;
+            if (i == style_menu_index)
+                shape(g, row, color(0x38485c), 8);
+            small_drop(g, {1281, row.Y + 3, 54, 54}, style);
+            text(g, style_name(style), {1347, row.Y, 238, 60}, 21, ink, active);
+            if (active)
+                text(g, L"✓", {1592, row.Y, 35, 60}, 22, blue, true, StringAlignmentCenter);
+            hit(row, DropStyle + i);
+        }
+    }
+    bool style_menu_click(float x, float y) {
+        if (!style_menu_open)
+            return false;
+        if (RectF(1268, 67, 379, 51).Contains(x, y))
+            action(StyleMenu);
+        else if (RectF(1268, 122, 379, 264).Contains(x, y)) {
+            const int index = static_cast<int>((y - 129) / 62);
+            if (y >= 129 && index >= 0 && index < 4 &&
+                RectF(1275, 129.f + 62 * index, 365, 60).Contains(x, y))
+                action(DropStyle + index);
+        } else {
+            style_menu_open = false;
+            invalidate();
+        }
+        return true;
     }
     void slider(Graphics& g, float y, const std::wstring& label, const std::wstring& value, int id,
                 float fraction) {
@@ -592,9 +674,11 @@ struct Editor {
                           client.y - static_cast<int>(487 * sy - frame.side * .5f)};
         if (!positioning && (!studio::inside(frame, local) || client.y >= 849 * sy))
             return false;
+        const float span = studio::reference_radius(frame) *
+                           (edit_open ? studio::title_radius_scale(model.current().style) : 1.f);
         auto percent = [&](LONG p) {
             return std::clamp(static_cast<int>(std::lround(50.f + (p - frame.side * .5f) * 50.f /
-                                                                      studio::reference_radius(frame))),
+                                                                      span)),
                               0, 100);
         };
         auto& style = caption();
@@ -681,10 +765,10 @@ struct Editor {
         }
     }
     std::unique_ptr<Bitmap> cached_scene;
-    bool cached_nebula = false;
+    studio::SpaceStyle cached_scene_style = studio::SpaceStyle::Drop;
     void draw_preview(Graphics& g) {
         const RectF area(330, 48, 905, 893);
-        const bool cosmic = model.current().nebula && nebula_sky->GetWidth();
+        const bool cosmic = model.current().cosmic() && nebula_sky->GetWidth();
         auto* sky = cosmic ? nebula_sky.get() : landscape.get();
         if (sky) {
             const float iw = static_cast<float>(sky->GetWidth()), ih = static_cast<float>(sky->GetHeight());
@@ -692,13 +776,19 @@ struct Editor {
             const float cw = area.Width / scale, ch = area.Height / scale;
             const int w = std::max(1, static_cast<int>(area.Width * sx + .5f));
             const int h = std::max(1, static_cast<int>(area.Height * sy + .5f));
-            if (!cached_scene || cached_nebula != cosmic || static_cast<int>(cached_scene->GetWidth()) != w ||
+            if (!cached_scene || cached_scene_style != model.current().style || static_cast<int>(cached_scene->GetWidth()) != w ||
                 static_cast<int>(cached_scene->GetHeight()) != h) {
-                cached_nebula = cosmic;
+                cached_scene_style = model.current().style;
                 cached_scene = std::make_unique<Bitmap>(w, h, PixelFormat32bppPARGB);
                 Graphics layer(cached_scene.get());
                 layer.DrawImage(sky, RectF(0, 0, static_cast<float>(w), static_cast<float>(h)),
                                 (iw - cw) / 2, (ih - ch) / 2, cw, ch, UnitPixel);
+                if (model.current().style == studio::SpaceStyle::Nova ||
+                    model.current().style == studio::SpaceStyle::Eclipse) {
+                    const bool nova = model.current().style == studio::SpaceStyle::Nova;
+                    SolidBrush shade(color(nova ? 0x06182e : 0x1c110b, nova ? 162 : 190));
+                    layer.FillRectangle(&shade, 0, 0, w, h);
+                }
             }
             const auto background_state = g.Save();
             g.ResetTransform();
@@ -802,8 +892,8 @@ struct Editor {
                 shape(g, {12, y, 306, 70}, color(0x363c48), 11);
                 shape(g, {12, y + 9, 5, 52}, blue, 3);
             }
-            small_drop(g, {36, y + 10, 50, 50}, model.spaces[i].tint, model.spaces[i].custom_rgb,
-                       model.spaces[i].nebula);
+            small_drop(g, {30, y + 4, 62, 62}, model.spaces[i].style, model.spaces[i].tint,
+                       model.spaces[i].custom_rgb);
             text(g, model.spaces[i].name, {98, y + 5, 174, 34}, 21);
             const auto phase = model.phase(i);
             const auto dot = phase == Phase::Draft      ? blue
@@ -847,16 +937,7 @@ struct Editor {
             return;
         }
         draw_preview(g);
-        const bool nebula = model.current().nebula;
-        shape(g, {1268, 67, 379, 51}, color(0x303743), 12, color(0x485261));
-        for (int i = 0; i < 2; ++i) {
-            const RectF style{1273.f + i * 186, 72, 183, 41};
-            if (nebula == (i == 1))
-                shape(g, style, blue, 9);
-            text(g, i ? studio::ui::nebula() : studio::ui::drop(), style, 22,
-                 nebula == (i == 1) ? color(0x0b1624) : ink, true, StringAlignmentCenter);
-            hit(style, i ? NebulaStyle : DropStyle);
-        }
+        paint_style_selector(g);
         const wchar_t* tabs[]{studio::ui::view(), studio::ui::motion(), studio::ui::shape(),
                               studio::ui::title()};
         for (int i = 0; i <= TabTitle - TabView; ++i) {
@@ -871,8 +952,8 @@ struct Editor {
                    1352.f + static_cast<float>(model.tab) * 96, 170.f);
         auto& s = model.current();
         if (model.tab == 0) {
-            text(g, s.nebula ? studio::ui::nebula_tint() : studio::ui::tint(), {1270, 194, 350, 34}, 21);
-            const auto rgb = tint_color(s.tint, s.custom_rgb, s.nebula);
+            text(g, s.cosmic() ? studio::ui::cosmic_tint() : studio::ui::tint(), {1270, 194, 350, 34}, 21);
+            const auto rgb = tint_color(s.tint, s.custom_rgb, s.style);
             wchar_t hex[12]{};
             swprintf_s(hex, L"#%06X", rgb);
             shape(g, {1270, 239, 239, 53}, color(0x333944), 10, color(0x4a515e));
@@ -891,10 +972,14 @@ struct Editor {
             size_slider(s.expanded_size, OpenSize, 421, studio::ui::open_size());
             slider(g, 513, studio::ui::transparency(), std::to_wstring(s.transparency) + L"%", Opacity,
                    static_cast<float>(s.transparency) / 100);
-            slider(g, 597, s.nebula ? studio::ui::flow_strength() : studio::ui::blur(),
-                   std::to_wstring(s.blur) + (s.nebula ? L"" : L" px"), Blur,
+            slider(g, 597, s.style == studio::SpaceStyle::Nebula ? studio::ui::flow_strength() :
+                           s.cosmic() ? studio::ui::shimmer_strength() : studio::ui::blur(),
+                   std::to_wstring(s.blur) + (s.cosmic() ? L"" : L" px"), Blur,
                    static_cast<float>(s.blur) / 36);
-            text(g, s.nebula ? studio::ui::inward_flow() : studio::ui::ripple(), {1270, 691, 304, 47}, 21);
+            text(g, s.style == studio::SpaceStyle::Nebula ? studio::ui::inward_flow() :
+                    s.style == studio::SpaceStyle::Nova ? studio::ui::nova_shimmer() :
+                    s.style == studio::SpaceStyle::Eclipse ? studio::ui::eclipse_shimmer() : studio::ui::ripple(),
+                 {1270, 691, 304, 47}, 21);
             shape(g, {1587, 699, 60, 32}, s.ripple ? blue : color(0x515866), 16);
             SolidBrush b(ink);
             g.FillEllipse(&b, s.ripple ? 1622.f : 1592.f, 705.f, 20.f, 20.f);
@@ -906,17 +991,19 @@ struct Editor {
             text(g, L"⌄", {1606, 749, 32, 52}, 22, blue, false, StringAlignmentCenter);
             hit(box, IconMenu);
         } else if (model.tab == TabMotion - TabView) {
-            text(g, s.nebula ? studio::ui::nebula_motion() : studio::ui::water_motion(),
+            text(g, s.cosmic() ? studio::ui::cosmic_motion() : studio::ui::water_motion(),
                  {1270, 199, 377, 35}, 23, ink, true);
             slider(g, 270, studio::ui::duration(), std::to_wstring(s.duration) + studio::ui::ms(), Duration,
                    static_cast<float>(s.duration - 300) / 1300);
             text(g, studio::ui::hover_open(), {1270, 377, 377, 35}, 18, muted);
-            text(g, s.nebula ? studio::ui::space_hover_close() : studio::ui::hover_close(),
+            text(g, s.cosmic() ? studio::ui::space_hover_close() : studio::ui::hover_close(),
                  {1270, 414, 377, 35}, 18, muted);
-            text(g, s.nebula ? studio::ui::nebula_idle() : studio::ui::idle(),
-                 {1270, 451, 377, 35}, 17, muted);
-            text(g, s.nebula ? studio::ui::star_drag() : studio::ui::drag_top(), {1270, 509, 377, 33}, 18, ink);
-            text(g, s.nebula ? studio::ui::collapsed_drag() : studio::ui::drag_bottom(),
+            text(g, s.style == studio::SpaceStyle::Nova ? studio::ui::nova_motion_hint() :
+                    s.style == studio::SpaceStyle::Eclipse ? studio::ui::eclipse_motion_hint() :
+                    s.cosmic() ? studio::ui::nebula_idle() : studio::ui::idle(),
+                 {1270, 451, 377, 35}, 16, muted);
+            text(g, s.cosmic() ? studio::ui::star_drag() : studio::ui::drag_top(), {1270, 509, 377, 33}, 18, ink);
+            text(g, s.cosmic() ? studio::ui::collapsed_drag() : studio::ui::drag_bottom(),
                  {1270, 543, 377, 33}, 18, ink);
             text(g, studio::ui::snap_grid(), {1270, 609, 312, 44}, 20, ink);
             shape(g, {1587, 615, 60, 32}, s.snap_to_grid ? blue : color(0x515866), 16);
@@ -932,9 +1019,9 @@ struct Editor {
                 studio::paint_shape_presets(g, outline());
                 for (size_t i = 0; i < studio::shape_presets.size(); ++i)
                     hit(studio::shape_preset_bounds(i), ShapePresetFirst + static_cast<int>(i));
-                pad.paint(g, outline(), {1270, 450, 377, 248}, s.nebula);
+                pad.paint(g, outline(), {1270, 450, 377, 248}, s.style == studio::SpaceStyle::Nebula);
                 text(g, studio::ui::auto_close(), {1270, 710, 377, 30}, 17, muted);
-                if (s.nebula) {
+                if (s.style == studio::SpaceStyle::Nebula) {
                     button(g, {1270, 756, 224, 49}, studio::ui::infinity(), InfinityShape);
                     button(g, {1505, 756, 142, 49}, studio::ui::reset(), ResetShape);
                 } else
@@ -945,8 +1032,17 @@ struct Editor {
         if (!status.empty())
             text(g, status, {1270, 825, 377, 20}, 13, muted);
         button(g, {1270, 845, 377, 56}, studio::ui::apply(), Apply, true);
+        paint_style_menu(g);
     }
     int action_at(float x, float y) const {
+        if (style_menu_open) {
+            if (RectF(1268, 67, 379, 51).Contains(x, y))
+                return StyleMenu;
+            for (int i = 0; i < 4; ++i)
+                if (RectF(1275, 129.f + 62 * i, 365, 60).Contains(x, y))
+                    return DropStyle + i;
+            return 0;
+        }
         for (auto i = hits.rbegin(); i != hits.rend(); ++i)
             if (i->rect.Contains(x, y))
                 return i->id;
@@ -1052,6 +1148,23 @@ struct Editor {
             action(static_cast<int>(command));
     }
     bool key_action(WPARAM key, bool control, bool shift) {
+        if (!model.spaces.empty() && key == VK_F4 && !control && !shift) {
+            action(StyleMenu);
+            return true;
+        }
+        if (style_menu_open) {
+            if (key == VK_ESCAPE || key == VK_TAB) {
+                style_menu_open = false;
+                invalidate();
+            } else if (key == VK_RETURN || key == VK_SPACE)
+                action(DropStyle + style_menu_index);
+            else if (key == VK_UP || key == VK_DOWN || key == VK_HOME || key == VK_END) {
+                style_menu_index = key == VK_HOME ? 0 : key == VK_END ? 3 :
+                    (style_menu_index + (key == VK_UP ? 3 : 1)) % 4;
+                invalidate();
+            }
+            return true;
+        }
         if (!control && !shift && !model.spaces.empty() &&
             (key == VK_UP || key == VK_DOWN || key == VK_HOME || key == VK_END ||
              key == VK_PRIOR || key == VK_NEXT)) {
@@ -1169,6 +1282,8 @@ struct Editor {
         model.dirty = false;
     }
     void action(int id) {
+        if (id != StyleMenu)
+            style_menu_open = false;
         finish_numeric();
         if (model.spaces.empty() && id > 0 && id != Add && id != Apply && id != Help && id != English &&
             id != Russian)
@@ -1209,7 +1324,7 @@ struct Editor {
             }
         } else if (id == Palette && !isolated) {
             auto& current = model.current();
-            const auto rgb = tint_color(current.tint, current.custom_rgb, current.nebula);
+            const auto rgb = tint_color(current.tint, current.custom_rgb, current.style);
             static COLORREF colors[16]{};
             CHOOSECOLORW dialog{sizeof(dialog)};
             dialog.hwndOwner = window;
@@ -1229,7 +1344,7 @@ struct Editor {
             pad.cancel();
             outline() = {};
             model.dirty = true;
-        } else if (id == InfinityShape && model.current().nebula) {
+        } else if (id == InfinityShape && model.current().style == studio::SpaceStyle::Nebula) {
             pad.cancel();
             outline() = studio::Shape::infinity();
             model.dirty = true;
@@ -1308,13 +1423,24 @@ struct Editor {
                 model.current().ripple = !model.current().ripple;
                 model.dirty = true;
                 break;
+            case StyleMenu:
+                style_menu_open = !style_menu_open;
+                style_menu_index = static_cast<int>(model.current().style);
+                pad.cancel();
+                break;
             case DropStyle:
             case NebulaStyle:
-                if (model.current().nebula != (id == NebulaStyle)) {
-                    model.current().nebula = id == NebulaStyle;
+            case NovaStyle:
+            case EclipseStyle: {
+                const auto style = static_cast<studio::SpaceStyle>(id - DropStyle);
+                if (model.current().style != style) {
+                    pad.cancel();
+                    preview_row = preview_delta = 0;
+                    model.current().style = style;
                     model.dirty = true;
                 }
                 break;
+            }
             case English:
             case Russian: {
                 const bool english = id == English;
@@ -1400,7 +1526,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             POINT point{};
             GetCursorPos(&point);
             ScreenToClient(window, &point);
-            if (e->numeric_at(point.x / e->sx, point.y / e->sy) != NumericField::None) {
+            if (!e->style_menu_open && e->numeric_at(point.x / e->sx, point.y / e->sy) != NumericField::None) {
                 SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
                 return TRUE;
             }
@@ -1510,6 +1636,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         SetFocus(window);
         const float x = static_cast<float>(GET_X_LPARAM(lp)) / e->sx,
                     y = static_cast<float>(GET_Y_LPARAM(lp)) / e->sy;
+        if (e->style_menu_click(x, y))
+            return 0;
         if (const auto field = e->numeric_at(x, y); field != NumericField::None) {
             e->begin_numeric(field);
             return 0;
@@ -1549,6 +1677,14 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         e->hover_preview({-1, -1});
         return 0;
     case WM_MOUSEMOVE:
+        if (e->style_menu_open) {
+            const int id = e->action_at(GET_X_LPARAM(lp) / e->sx, GET_Y_LPARAM(lp) / e->sy);
+            if (id >= DropStyle && id <= EclipseStyle && e->style_menu_index != id - DropStyle) {
+                e->style_menu_index = id - DropStyle;
+                e->invalidate();
+            }
+            return 0;
+        }
         if (e->positioning) {
             e->place_caption({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
             return 0;
@@ -1598,6 +1734,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         e->dragging = 0;
         return 0;
     case WM_MOUSEWHEEL: {
+        if (e->style_menu_open)
+            return 0;
         POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(window, &point);
         if (point.x >= 330 * e->sx) {
@@ -1618,8 +1756,23 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             e->finish_rename();
         return 0;
     case WM_CONTEXTMENU:
+        e->style_menu_open = false;
+        e->invalidate();
         e->context_menu({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) == WA_INACTIVE && e->style_menu_open) {
+            e->style_menu_open = false;
+            e->invalidate();
+        }
+        break;
+    case WM_SYSKEYDOWN:
+        if (wp == VK_DOWN && (lp & (1LL << 29)) && !e->model.spaces.empty()) {
+            if (!e->style_menu_open)
+                e->action(StyleMenu);
+            return 0;
+        }
+        break;
     case WM_KEYDOWN:
         if (e->key_action(wp, (GetKeyState(VK_CONTROL) & 0x8000) != 0, (GetKeyState(VK_SHIFT) & 0x8000) != 0))
             return 0;
@@ -1781,7 +1934,7 @@ bool nebula_tests(Editor& e) {
     const auto drop = e.model.current();
     e.action(NebulaStyle);
     auto expected = drop;
-    expected.nebula = true;
+    expected.style = studio::SpaceStyle::Nebula;
     if (e.model.current() != expected || e.model.phase(0) != Phase::Modified || !e.nebula_flow())
         return false;
     e.model.dirty = false;
@@ -1845,7 +1998,7 @@ bool nebula_tests(Editor& e) {
     e.display(dc, 1440, 776);
     const auto full = e.paints, partial = e.preview_paints;
     const auto hit_count = e.hits.size();
-    bool valid = e.action_at(1340, 90) == DropStyle && e.action_at(1530, 90) == NebulaStyle &&
+    bool valid = e.action_at(1340, 90) == StyleMenu && e.action_at(1530, 90) == StyleMenu &&
                  e.action_at(1370, 715) == Ripple;
     e.invalidate_preview();
     e.display(dc, 1440, 776);
@@ -1853,6 +2006,83 @@ bool nebula_tests(Editor& e) {
     e.action(TabShape);
     e.display(dc, 1440, 776);
     valid = valid && e.action_at(1360, 780) == InfinityShape && e.action_at(1570, 780) == ResetShape;
+    SelectObject(dc, previous);
+    DeleteObject(image);
+    DeleteDC(dc);
+    return valid;
+}
+bool style_menu_tests(Editor& e) {
+    e.model = Model(studio::defaults());
+    e.edit_open = true;
+    e.simulating = false;
+    e.action(Expanded);
+    (void)e.advance_preview(2);
+    e.model.current().open_shape = studio::make_shape_preset(studio::ShapePreset::Square);
+    e.model.current().closed_shape = studio::make_shape_preset(studio::ShapePreset::Triangle);
+    e.model.current().custom_rgb = 0x6298c3;
+    const auto original = e.model.current();
+    for (int i = 0; i < 4; ++i) {
+        e.action(DropStyle + i);
+        auto expected = original;
+        expected.style = static_cast<studio::SpaceStyle>(i);
+        if (e.model.current() != expected || e.nebula_flow() != (i != 0))
+            return false;
+        if (i >= 2) {
+            e.action(InfinityShape);
+            if (e.model.current() != expected)
+                return false;
+        }
+    }
+    e.action(DropStyle);
+    e.model.dirty = false;
+    if (!e.key_action(VK_F4, false, false) || !e.style_menu_open || e.style_menu_index != 0 ||
+        e.action_at(1400, 150) != DropStyle || e.action_at(1400, 213) != NebulaStyle ||
+        e.action_at(1400, 275) != NovaStyle || e.action_at(1400, 337) != EclipseStyle ||
+        e.action_at(1540, 428) != 0)
+        return false;
+    e.key_action(VK_DOWN, false, false);
+    e.key_action(VK_DOWN, false, false);
+    if (e.style_menu_index != 2 || e.model.current() != original || e.model.dirty)
+        return false;
+    e.key_action(VK_ESCAPE, false, false);
+    if (e.style_menu_open || e.model.current() != original || e.model.dirty)
+        return false;
+    e.action(StyleMenu);
+    e.key_action(VK_END, false, false);
+    e.key_action(VK_RETURN, false, false);
+    auto expected = original;
+    expected.style = studio::SpaceStyle::Eclipse;
+    if (e.style_menu_open || e.model.current() != expected || !e.model.dirty)
+        return false;
+    e.action(StyleMenu);
+    e.key_action(VK_HOME, false, false);
+    e.key_action(VK_UP, false, false);
+    if (e.style_menu_index != 3 || !e.style_menu_click(1540, 428) || e.style_menu_open ||
+        e.model.current() != expected)
+        return false;
+    e.action(StyleMenu);
+    if (!e.style_menu_click(1400, 275) || e.style_menu_open ||
+        e.model.current().style != studio::SpaceStyle::Nova)
+        return false;
+    e.action(StyleMenu);
+    e.key_action(VK_TAB, false, false);
+    if (e.style_menu_open)
+        return false;
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP image = CreateBitmap(1440, 776, 1, 32, nullptr);
+    const auto previous = SelectObject(dc, image);
+    e.action(StyleMenu);
+    e.display(dc, 1440, 776);
+    bool valid = std::all_of(e.style_thumbnails.begin(), e.style_thumbnails.end(),
+                             [](const auto& thumbnail) { return thumbnail != nullptr; });
+    for (int i = 0; i < 4; ++i) {
+        e.action(DropStyle + i);
+        e.action(TabShape);
+        e.display(dc, 1440, 776);
+        valid = valid && e.action_at(1360, 780) == (i == 1 ? InfinityShape : ResetShape);
+    }
+    e.action(DropStyle);
+    e.action(TabView);
     SelectObject(dc, previous);
     DeleteObject(image);
     DeleteDC(dc);
@@ -1882,7 +2112,7 @@ bool tests(Editor& e) {
         if (!drafts.remove() || !drafts.preserve_positions(applied) || drafts.spaces.size() != 4)
             return false;
     }
-    if (!numeric_tests(e) || !nebula_tests(e))
+    if (!numeric_tests(e) || !nebula_tests(e) || !style_menu_tests(e))
         return false;
     e.model = Model(studio::defaults());
     e.model.tab = 0;
@@ -2288,10 +2518,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
             editor.model.originals[2].id.clear();
             if (argc > 3) {
                 const std::wstring style = argv[3];
+                if (style == L"style-menu")
+                    editor.action(StyleMenu);
+                if (style == L"nova" || style == L"nova-rest" || style == L"eclipse" || style == L"eclipse-rest") {
+                    editor.model.current().style = style.starts_with(L"nova") ? studio::SpaceStyle::Nova :
+                                                                                 studio::SpaceStyle::Eclipse;
+                    editor.flow.seconds = 10;
+                    if (style.ends_with(L"-rest")) {
+                        editor.model.expanded = editor.edit_open = false;
+                        editor.preview.set_expanded(false);
+                        (void)editor.preview.advance(studio::drop::Motion::Seconds(2));
+                    }
+                }
                 if (style == L"nebula" || style == L"nebula-motion" || style == L"nebula-shape" ||
                     style == L"nebula-rest" || style == L"infinity-rest" ||
                     style == L"infinity") {
-                    editor.model.current().nebula = true;
+                    editor.model.current().style = studio::SpaceStyle::Nebula;
                     editor.flow.seconds = 10;
                     if (style == L"nebula-motion")
                         editor.model.tab = TabMotion - TabView;

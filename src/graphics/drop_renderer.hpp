@@ -7,6 +7,9 @@
 #include "item_flags.hpp"
 
 namespace studio {
+inline constexpr float title_radius_scale(SpaceStyle style) {
+    return style == SpaceStyle::Nova ? .65f : style == SpaceStyle::Eclipse ? .74f : 1.f;
+}
 inline constexpr UINT icon_ready = WM_APP + 76;
 // Square canvas. Surface pixels are premultiplied BGRA, transparent outside water.
 // At scale 1, closed diameter = 0.35*side, expanded width = 0.95*side.

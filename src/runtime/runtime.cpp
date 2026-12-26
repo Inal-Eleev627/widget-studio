@@ -330,7 +330,7 @@ void Widget::render() {
     DeleteObject(bitmap);
 }
 void Widget::animate() {
-    if (space.nebula && !app.test && (!IsWindowVisible(window) || IsIconic(window)))
+    if (space.cosmic() && !app.test && (!IsWindowVisible(window) || IsIconic(window)))
         return;
     if (timer || (!motion.needs_frame() && ripple >= 1.0F && !nebula_flow()))
         return;
@@ -338,7 +338,7 @@ void Widget::animate() {
     timer = pacer.start(window);
 }
 bool Widget::nebula_flow() const {
-    return space.nebula && needs_nebula_flow(space, motion.progress(), IsWindowVisible(window) && !IsIconic(window));
+    return needs_nebula_flow(space, motion.progress(), IsWindowVisible(window) && !IsIconic(window));
 }
 int Widget::enter(POINT point) {
     if (grace) {
@@ -351,7 +351,7 @@ int Widget::enter(POINT point) {
     if (!hovered) {
         hovered = true;
         motion.set_expanded(true);
-        if (space.ripple && !space.nebula)
+        if (space.ripple && !space.cosmic())
             ripple = 0.0F;
         render();
     } else if (!motion.needs_frame() && ripple >= 1.0F) {
@@ -375,7 +375,7 @@ void Widget::leave() {
         grace = SetTimer(window, leave_timer, 180, nullptr) != 0;
 }
 void Widget::advance(double elapsed) {
-    if (space.nebula && !app.test && (!IsWindowVisible(window) || IsIconic(window))) {
+    if (space.cosmic() && !app.test && (!IsWindowVisible(window) || IsIconic(window))) {
         pacer.stop();
         timer = false;
         return;
@@ -1127,7 +1127,7 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         }
         return 0;
     case WM_SHOWWINDOW:
-        if (space.nebula && !wparam) {
+        if (space.cosmic() && !wparam) {
             pacer.stop();
             timer = false;
             gas.pending = 0;
@@ -1136,14 +1136,14 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_WINDOWPOSCHANGED: {
         const auto* position = reinterpret_cast<const WINDOWPOS*>(lparam);
         const LRESULT handled = DefWindowProcW(window, message, wparam, lparam);
-        if (space.nebula && position && (position->flags & SWP_SHOWWINDOW)) {
+        if (space.cosmic() && position && (position->flags & SWP_SHOWWINDOW)) {
             render();
             animate();
         }
         return handled;
     }
     case WM_SIZE:
-        if (space.nebula) {
+        if (space.cosmic()) {
             if (wparam == SIZE_MINIMIZED) {
                 pacer.stop();
                 timer = false;
@@ -1468,7 +1468,8 @@ int test_desktop(HINSTANCE instance) {
     aligned.size = 104;
     aligned.expanded_size = 100;
     auto& gas = app.spaces.back();
-    gas.nebula = gas.title_below = gas.closed_title.visible = true;
+    gas.style = studio::SpaceStyle::Nebula;
+    gas.title_below = gas.closed_title.visible = true;
     gas.closed_title.shadow = false;
     app.reload();
     if (app.widgets.size() != app.spaces.size())
@@ -1477,6 +1478,14 @@ int test_desktop(HINSTANCE instance) {
     app.reload();
     if (app.widgets.empty() || app.widgets.front()->window != first_window)
         return 47;
+    for (auto style : {studio::SpaceStyle::Nebula, studio::SpaceStyle::Nova,
+                       studio::SpaceStyle::Eclipse, studio::SpaceStyle::Drop}) {
+        aligned.style = style;
+        app.reload();
+        if (app.widgets.front()->space.id != aligned.id || app.widgets.front()->space.style != style ||
+            !desktop_alpha(*app.widgets.front()) || IsRectEmpty(&app.widgets.front()->frame.caption))
+            return 49;
+    }
     for (auto& widget : app.widgets) {
         RECT r{};
         if (IsWindowVisible(widget->window) || GetParent(widget->window) != app.desktop ||
@@ -1795,27 +1804,31 @@ int test_runtime(HINSTANCE instance) {
     if (!EqualRect(&snapped, &widget.frame.backdrop) || !widget.toggle_grid() || app.spaces[0].snap_to_grid)
         return 98;
     studio::SpaceSettings nebula;
-    nebula.nebula = true;
-    if (!needs_nebula_flow(nebula, 1.0, true) || needs_nebula_flow(nebula, 0.0, true) ||
-        needs_nebula_flow(nebula, 1.0, false))
-        return 99;
-    nebula.ripple = false;
-    if (needs_nebula_flow(nebula, 1.0, true))
-        return 100;
-    nebula.ripple = true;
-    nebula.blur = 0;
-    if (needs_nebula_flow(nebula, 1.0, true))
-        return 104;
-    nebula.blur = 18;
-    nebula.nebula = false;
+    for (auto style : {studio::SpaceStyle::Nebula, studio::SpaceStyle::Nova,
+                       studio::SpaceStyle::Eclipse}) {
+        nebula.style = style;
+        nebula.visible = true;
+        if (!needs_nebula_flow(nebula, 1.0, true) || needs_nebula_flow(nebula, 0.0, true) ||
+            needs_nebula_flow(nebula, 1.0, false))
+            return 99;
+        nebula.ripple = false;
+        if (needs_nebula_flow(nebula, 1.0, true))
+            return 100;
+        nebula.ripple = true;
+        nebula.blur = 0;
+        if (needs_nebula_flow(nebula, 1.0, true))
+            return 104;
+        nebula.blur = 18;
+        nebula.visible = false;
+        if (needs_nebula_flow(nebula, 1.0, true))
+            return 102;
+    }
+    nebula.style = studio::SpaceStyle::Drop;
+    nebula.visible = true;
     if (needs_nebula_flow(nebula, 1.0, true))
         return 101;
-    nebula.nebula = true;
-    nebula.visible = false;
-    if (needs_nebula_flow(nebula, 1.0, true))
-        return 102;
     // Hidden test windows still exercise transitions, but never schedule continuous flow.
-    other.space.nebula = true;
+    other.space.style = studio::SpaceStyle::Nebula;
     other.space.ripple = true;
     other.enter({other.frame.side / 2, other.frame.side / 2});
     other.advance(2.0);
@@ -1855,10 +1868,13 @@ int test_runtime(HINSTANCE instance) {
         app.widgets.front()->space.tint != 2)
         return 83;
     // Applying a style alone must refresh the existing desktop space.
-    for (bool nebula_style : {true, false}) {
-        app.spaces[1].nebula = nebula_style;
+    const auto styled_id = app.widgets.front()->space.id;
+    for (auto style : {studio::SpaceStyle::Nebula, studio::SpaceStyle::Nova,
+                       studio::SpaceStyle::Eclipse, studio::SpaceStyle::Drop}) {
+        app.spaces[1].style = style;
         app.reload();
-        if (app.widgets.size() != 31 || app.widgets.front()->space.nebula != nebula_style ||
+        if (app.widgets.size() != 31 || app.widgets.front()->space.style != style ||
+            app.widgets.front()->space.id != styled_id ||
             !app.widgets.front()->frames || app.widgets.back()->window != unchanged ||
             !desktop_alpha(*app.widgets.front()) || IsRectEmpty(&app.widgets.front()->frame.caption))
             return 105;

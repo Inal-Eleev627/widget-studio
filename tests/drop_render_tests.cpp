@@ -9,7 +9,7 @@
 #include <stdexcept>
 
 static bool check_nebula(studio::Renderer& renderer, studio::Space space) {
-    space.nebula = true;
+    space.style = studio::SpaceStyle::Nebula;
     space.ripple = true;
     space.blur = 18;
     space.items.resize(1);
@@ -104,6 +104,78 @@ static bool check_nebula(studio::Renderer& renderer, studio::Space space) {
     return (crossed[200 * 400 + 214] & 255) > 210 && (crossed[200 * 400 + 200] & 255) < 190;
 }
 
+static bool solar_frames(studio::Renderer& renderer, studio::Space s, std::ofstream* output) {
+    const bool nova = s.style == studio::SpaceStyle::Nova;
+    const int diameter = nova ? 1280 : 1160;
+    s.items.resize(1);
+    s.open_title.visible = false;
+    s.blur = 18;
+    s.ripple = true;
+    auto sample = [&](bool open, float time) {
+        studio::Frame f{open ? diameter : 300, open ? 1.f : 0.f};
+        f.nebula_time = time;
+        studio::set_diameters(f, 300, static_cast<float>(diameter), &s);
+        const auto image = renderer.draw(s, f);
+        BITMAP bitmap{};
+        if (!image || !GetObjectW(image, sizeof(bitmap), &bitmap))
+            throw std::runtime_error("Solar draw failed");
+        const auto* pixels = static_cast<const DWORD*>(bitmap.bmBits);
+        std::vector<DWORD> frame(pixels, pixels + f.side * f.side);
+        DeleteObject(image);
+        return frame;
+    };
+    const auto rest = sample(false, 0);
+    if (output) {
+        output->write(reinterpret_cast<const char*>(rest.data()), rest.size() * sizeof(DWORD));
+        for (int step = 0; step < 12; ++step) {
+            const auto open = sample(true, step * .5f);
+            output->write(reinterpret_cast<const char*>(open.data()), open.size() * sizeof(DWORD));
+        }
+        return output->good();
+    }
+    if (rest.front() || rest != sample(false, 1.5f))
+        return false;
+    const auto first = sample(true, 0), second = sample(true, 1.5f);
+    int rim = 0, loops = 0, flare = 0;
+    for (int i = 0; i < diameter * diameter; ++i) {
+        const int x = i % diameter - diameter / 2, y = i / diameter - diameter / 2;
+        const auto radius = std::hypot(x, y);
+        if (first[i] == second[i])
+            continue;
+        if (radius < 320)
+            return false;
+        if (radius > 410 && radius < 470)
+            ++rim;
+        if (radius > 490)
+            ++loops;
+        if (std::hypot(x + 312, y + 318) < 65)
+            ++flare;
+    }
+    if (rim < 4000 || (nova ? loops < 2000 : flare < 1000))
+        return false;
+    if (!nova) {
+        // A traveling highlight alone should not pass the slow pulse check.
+        const auto brightness = [diameter](const std::vector<DWORD>& pixels) {
+            unsigned total = 0;
+            for (int y = -40; y < 40; ++y)
+                for (int x = -40; x < 40; ++x) {
+                    const auto pixel = pixels[(diameter / 2 - 318 + y) * diameter + diameter / 2 - 312 + x];
+                    total += GetRValue(pixel) + GetGValue(pixel) + GetBValue(pixel);
+                }
+            return total / (80 * 80 * 3);
+        };
+        const auto middle = brightness(first);
+        if (brightness(second) < middle + 10 || brightness(sample(true, 4.5f)) + 10 > middle)
+            return false;
+    }
+    s.ripple = false;
+    if (sample(true, 0) != sample(true, 1.5f))
+        return false;
+    s.ripple = true;
+    s.blur = 0;
+    return sample(true, 0) == sample(true, 1.5f);
+}
+
 int wmain(int argc, wchar_t** argv) {
     studio::LruCache<int, int> cache(3);
     cache.insert(1, 10);
@@ -137,12 +209,15 @@ int wmain(int argc, wchar_t** argv) {
     const auto spaces = studio::defaults();
     const auto& drop = spaces.front();
     const std::wstring_view option = argc == 3 ? argv[1] : L"";
-    if (option == L"--nebula" || option == L"--nebula-samples" || option == L"--nebula-empty") {
+    const bool nova = option == L"--nova", eclipse = option == L"--eclipse";
+    if (option == L"--nebula" || option == L"--nebula-samples" || option == L"--nebula-empty" ||
+        nova || eclipse) {
         const bool compare = option == L"--nebula-samples";
         const bool empty = option == L"--nebula-empty";
         auto demo = drop;
-        demo.nebula = true;
-        demo.name = empty ? L"Space 4" : L"Туманность";
+        demo.style = nova ? studio::SpaceStyle::Nova : eclipse ? studio::SpaceStyle::Eclipse :
+                                                                studio::SpaceStyle::Nebula;
+        demo.name = nova ? L"Nova" : eclipse ? L"Eclipse" : empty ? L"Space 4" : L"Туманность";
         demo.items.resize(empty ? 0 : compare ? 1 : 6);
         demo.open_title.visible = !compare;
         demo.ripple = true;
@@ -156,7 +231,7 @@ int wmain(int argc, wchar_t** argv) {
                 f.nebula_time = i * .61f;
                 studio::set_diameters(f, 320, 1424, &demo);
             } else {
-                f.progress = empty ? 1.f : std::clamp((i - 15) / 25.f, 0.f, 1.f);
+                f.progress = (empty || nova || eclipse) ? 1.f : std::clamp((i - 15) / 25.f, 0.f, 1.f);
                 f.nebula_time = i / 30.f;
                 studio::set_diameters(f, 224, 630, &demo);
                 studio::configure_icons(f, demo, 630, 1.5f, 48);
@@ -170,6 +245,20 @@ int wmain(int argc, wchar_t** argv) {
         }
         return 0;
     }
+    const bool solar = option == L"--solar-samples";
+    std::ofstream frames;
+    if (solar)
+        frames.open(std::filesystem::path(argv[2]), std::ios::binary);
+    for (auto style : {studio::SpaceStyle::Nova, studio::SpaceStyle::Eclipse}) {
+        auto demo = drop;
+        demo.style = style;
+        if (!solar_frames(renderer, demo, solar ? &frames : nullptr)) {
+            std::fprintf(stderr, "Expected independent solar rim, loops and eclipse pulse.\n");
+            return 65;
+        }
+    }
+    if (solar)
+        return 0;
     if (!check_nebula(renderer, drop)) {
         std::fprintf(stderr, "Expected inward flow across the luminous band with a still halo and center.\n");
         return 63;

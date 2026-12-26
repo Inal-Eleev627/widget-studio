@@ -6,6 +6,7 @@
 #include "lru_cache.hpp"
 #include "nebula_field.hpp"
 #include "nebula_contour.hpp"
+#include "solar_contour.hpp"
 #include <list>
 #include <d3d11.h>
 #include <dcomp.h>
@@ -28,6 +29,7 @@
 #include "drop_vs.h"
 #include "drop_ps.h"
 #include "drop_nebula.h"
+#include "drop_solar.h"
 
 using Microsoft::WRL::ComPtr;
 namespace studio {
@@ -215,7 +217,8 @@ struct Renderer::Impl {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11VertexShader> vertex;
-    ComPtr<ID3D11PixelShader> pixel, nebula;
+    ComPtr<ID3D11PixelShader> pixel, nebula, solar;
+    ComPtr<ID3D11ShaderResourceView> nova_map, eclipse_map;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11ShaderResourceView> lut, scene, cloud, core, emission;
@@ -321,6 +324,17 @@ struct Renderer::Impl {
         desktop = useDesktop;
         scene = texture(img.w, img.h, DXGI_FORMAT_B8G8R8A8_UNORM, img.pixels.data(), img.w * 4);
     }
+    ID3D11ShaderResourceView* solar_map(SpaceStyle style) {
+        if (!solar)
+            require(device->CreatePixelShader(drop_solar, sizeof(drop_solar), nullptr, &solar));
+        const bool eclipse = style == SpaceStyle::Eclipse;
+        auto& map = eclipse ? eclipse_map : nova_map;
+        if (!map) {
+            const auto img = read(assets() / (eclipse ? L"eclipse.png" : L"nova.png"), 1536);
+            map = texture(img.w, img.h, DXGI_FORMAT_B8G8R8A8_UNORM, img.pixels.data(), img.w * 4);
+        }
+        return map.Get();
+    }
     void prepare_nebula() {
         if (nebula)
             return;
@@ -422,6 +436,10 @@ struct Renderer::Impl {
             colors[128 + i].w = studio::nebula::rest[i];
             colors[49 * 128 + i].w = studio::nebula::open[i];
             colors[50 * 128 + i].w = studio::nebula::band_percent[i] * .01f;
+            colors[51 * 128 + i].w = studio::solar::boundary(SpaceStyle::Nova, false, i);
+            colors[52 * 128 + i].w = studio::solar::boundary(SpaceStyle::Nova, true, i);
+            colors[53 * 128 + i].w = studio::solar::boundary(SpaceStyle::Eclipse, false, i);
+            colors[54 * 128 + i].w = studio::solar::boundary(SpaceStyle::Eclipse, true, i);
         }
         lut = texture(128, 96, DXGI_FORMAT_R32G32B32A32_FLOAT, colors.get(), 128 * sizeof(Vec4));
         ComPtr<IDXGIDevice> dxgi;
@@ -621,7 +639,7 @@ struct Renderer::Impl {
             canvas->BeginDraw();
             canvas->SetTransform(D2D1::Matrix3x2F::Identity());
             draw_title(s, f, false, 1.f - smooth(.02f, .24f, u));
-            if (s.nebula) {
+            if (s.cosmic()) {
                 require(canvas->EndDraw());
                 return;
             }
@@ -774,7 +792,7 @@ struct Renderer::Impl {
             values.accent = {.55f * ((rgb >> 16) / 255.f - .26f), .55f * (((rgb >> 8) & 255) / 255.f - .37f),
                              .55f * ((rgb & 255) / 255.f - .55f), 1};
         }
-        if (s.nebula) {
+        if (s.cosmic()) {
             values.geometry.w = f.nebula_time;
             values.state.w = s.ripple ? values.state.w : 0;
             if (u < .23f) {
@@ -783,7 +801,7 @@ struct Renderer::Impl {
             }
             values.mapping = {s.closed_shape.stroke.empty() ? 0.f : 1.f,
                               s.open_shape.stroke.empty() ? 0.f : 1.f,
-                              s.closed_shape.custom() ? 1.f : 0.f, 0};
+                              s.closed_shape.custom() ? 1.f : 0.f, s.style == SpaceStyle::Eclipse ? 1.f : 0.f};
             return values;
         }
         values.mapping = {.22f, 0, .56f, 1};
@@ -820,10 +838,13 @@ struct Renderer::Impl {
     }
     void paint(const Space& s, const Frame& f) {
         resize(f.side);
-        if (s.nebula)
+        const bool mist = s.style == SpaceStyle::Nebula;
+        const bool star = s.cosmic() && !mist;
+        if (mist)
             prepare_nebula();
-        else
+        else if (!star)
             background(f.backdrop.right > f.backdrop.left);
+        auto* material = star ? solar_map(s.style) : mist ? cloud.Get() : scene.Get();
         const auto data = params(s, f);
         D3D11_MAPPED_SUBRESOURCE mapped{};
         require(context->Map(constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
@@ -834,14 +855,13 @@ struct Renderer::Impl {
         context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(vertex.Get(), nullptr, 0);
-        context->PSSetShader(s.nebula ? nebula.Get() : pixel.Get(), nullptr, 0);
+        context->PSSetShader(star ? solar.Get() : mist ? nebula.Get() : pixel.Get(), nullptr, 0);
         context->PSSetSamplers(0, 1, sampler.GetAddressOf());
         context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
-        ID3D11ShaderResourceView* textures[] = {lut.Get(), s.nebula ? cloud.Get() : scene.Get(),
-                                               s.nebula ? core.Get() : nullptr,
-                                               s.nebula && f.progress < 1 ? stroke_map(s.closed_shape) : nullptr,
-                                               s.nebula && f.progress > 0 ? stroke_map(s.open_shape) : nullptr,
-                                               s.nebula ? emission.Get() : nullptr};
+        ID3D11ShaderResourceView* textures[] = {lut.Get(), material, mist ? core.Get() : nullptr,
+                                               mist && f.progress < 1 ? stroke_map(s.closed_shape) : nullptr,
+                                               mist && f.progress > 0 ? stroke_map(s.open_shape) : nullptr,
+                                               mist ? emission.Get() : nullptr};
         context->PSSetShaderResources(0, ARRAYSIZE(textures), textures);
         context->Draw(3, 0);
         context->OMSetRenderTargets(0, nullptr, nullptr);

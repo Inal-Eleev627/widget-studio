@@ -23,6 +23,7 @@ struct Item {
 };
 enum class IconMode { Desktop, Small, Medium, Large, Adaptive };
 enum class SortBy { Manual, Name, Size, Type, Modified };
+enum class SpaceStyle { Drop, Nebula, Nova, Eclipse };
 int desktop_icon_size();
 struct SpaceSettings {
     IconMode icon_mode = IconMode::Desktop;
@@ -38,7 +39,8 @@ struct SpaceSettings {
     int transparency = 65; // 0..100
     int blur = 18;         // 0..36
     int duration = 840;    // 300..1600 ms
-    bool nebula = false;
+    SpaceStyle style = SpaceStyle::Drop;
+    bool cosmic() const { return style != SpaceStyle::Drop; }
     bool ripple = true;
     bool visible = true;
     std::wstring id = new_space_id();

@@ -41,6 +41,7 @@ float contourRadius(float angle) {
     return radius;
 }
 #include "nebula.hlsli"
+#include "solar.hlsli"
 
 float4 psMain(Vertex v) : SV_Target {
     float2 p = (v.uv-.5)*800/geometry.x;

@@ -76,6 +76,15 @@ inline constexpr Text create_drop{L"Создать каплю", L"Create a drop"
 inline constexpr Text apply{L"Применить", L"Apply"};
 inline constexpr Text drop{L"Капля", L"Drop"};
 inline constexpr Text nebula{L"Туманность", L"Nebula"};
+inline constexpr Text nova{L"Нова", L"Nova"};
+inline constexpr Text eclipse{L"Затмение", L"Eclipse"};
+inline constexpr Text cosmic_tint{L"Космический оттенок", L"Cosmic tint"};
+inline constexpr Text shimmer_strength{L"Сила переливов", L"Shimmer strength"};
+inline constexpr Text nova_shimmer{L"Переливы кромки", L"Corona shimmer"};
+inline constexpr Text eclipse_shimmer{L"Кромка и пульсация", L"Ring and pulse"};
+inline constexpr Text nova_motion_hint{L"Кромка и линии энергии переливаются.", L"The rim and energy lines shimmer."};
+inline constexpr Text eclipse_motion_hint{L"Кромка сияет, свечение пульсирует.", L"The rim shimmers and the glow pulses."};
+inline constexpr Text cosmic_motion{L"Космическое движение", L"Cosmic motion"};
 inline constexpr Text nebula_tint{L"Оттенок туманности", L"Nebula tint"};
 inline constexpr Text inward_flow{L"Втягивание по краю", L"Inward edge flow"};
 inline constexpr Text star_drag{L"Потяните за звезду сверху, чтобы", L"Drag the star at the top"};

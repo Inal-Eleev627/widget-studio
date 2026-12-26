@@ -1,6 +1,7 @@
 #include "layout.hpp"
 #include "contour.hpp"
 #include "nebula_contour.hpp"
+#include "solar_contour.hpp"
 #include "icon_plan.hpp"
 #include <algorithm>
 #include <cmath>
@@ -248,14 +249,20 @@ void set_diameters(Frame& f, float closed, float opened, const Space* space, flo
     f.zoom = diameter * 800.f / (f.side * std::lerp(290.34f, 768.f, t));
     f.content_zoom = f.zoom;
     const bool a = space && space->closed_shape.custom(), b = space && space->open_shape.custom();
-    const bool cosmic = space && space->nebula;
+    const bool cosmic = space && space->cosmic();
     f.custom = cosmic || (a && t < 1) || (b && t > 0);
     if (f.custom && b && !f.grid.plan)
         f.content_zoom *= *std::min_element(space->open_shape.radii.begin(), space->open_shape.radii.end());
     if (f.custom)
         for (size_t i = 0; i < f.contour.size(); ++i) {
-            const float idle = cosmic ? 145.17f * nebula::rest[i] / nebula::rest_extent : water::rest[i];
-            const float full = cosmic ? 384.f * nebula::open[i] / nebula::open_extent : water::open[i];
+            float idle = water::rest[i], full = water::open[i];
+            if (cosmic && space->style == SpaceStyle::Nebula) {
+                idle = 145.17f * nebula::rest[i] / nebula::rest_extent;
+                full = 384.f * nebula::open[i] / nebula::open_extent;
+            } else if (cosmic) {
+                idle = 145.17f * solar::boundary(space->style, false, i);
+                full = 384.f * solar::boundary(space->style, true, i);
+            }
             f.contour[i] = std::lerp(a ? 145.17f * space->closed_shape.radii[i] : idle,
                                      b ? 384.f * space->open_shape.radii[i] : full, t);
         }

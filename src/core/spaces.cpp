@@ -139,6 +139,7 @@ bool valid_id(const std::wstring& id) {
     return !id.empty() && id.size() <= 64 &&
            id.find_first_not_of(L"0123456789abcdefghijklmnopqrstuvwxyz-") == std::wstring::npos;
 }
+constexpr std::array style_names{L"drop", L"nebula", L"nova", L"eclipse"};
 bool valid(const Spaces& spaces) {
     if (!std::in_range<int>(spaces.size()))
         return false;
@@ -147,6 +148,8 @@ bool valid(const Spaces& spaces) {
         if (!valid_id(space.id) || !ids.insert(space.id).second)
             return false;
         if (space.icon_mode < IconMode::Desktop || space.icon_mode > IconMode::Adaptive)
+            return false;
+        if (space.style < SpaceStyle::Drop || space.style > SpaceStyle::Eclipse)
             return false;
         if (space.sort_by < SortBy::Manual || space.sort_by > SortBy::Modified ||
             (!space.storage_volume.empty() &&
@@ -468,7 +471,15 @@ Spaces load_spaces(const std::filesystem::path& input, bool* loaded, const LoadO
             space.open_title = TitleStyle::decode(profile.read(group, L"openTitle"), TitleStyle{});
             space.title_below = profile.read(group, L"titleBelow") == L"1";
             space.snap_to_grid = profile.read(group, L"snapToGrid") == L"1";
-            space.nebula = profile.read(group, L"nebula") == L"1";
+            const auto style = profile.read(group, L"style");
+            if (style.empty())
+                space.style = profile.read(group, L"nebula") == L"1" ? SpaceStyle::Nebula : SpaceStyle::Drop;
+            else {
+                const auto found = std::find(style_names.begin(), style_names.end(), style);
+                if (found == style_names.end())
+                    return defaults();
+                space.style = static_cast<SpaceStyle>(found - style_names.begin());
+            }
             space.id = profile.read(group, L"id");
             if (space.id.empty())
                 space.id = L"legacy-" + std::to_wstring(i);
@@ -560,7 +571,8 @@ bool save_spaces(const Spaces& spaces, const std::filesystem::path& input) {
             out.number(L"transparency", s.transparency);
             out.number(L"blur", s.blur);
             out.number(L"duration", s.duration);
-            out.number(L"nebula", s.nebula);
+            out.text(L"style", style_names[static_cast<std::size_t>(s.style)]);
+            out.number(L"nebula", s.cosmic());
             out.number(L"ripple", s.ripple);
             out.number(L"visible", s.visible);
             out.number(L"items", static_cast<int>(links.size()));
