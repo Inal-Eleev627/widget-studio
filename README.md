@@ -1,84 +1,92 @@
 # Widget Studio
 
-Group files, folders, and shortcuts into **spaces** on your Windows desktop. Hover over a drop to see its contents. Move the pointer away and the icons fold back into a drop of water.
+Keep files, folders, and shortcuts in expandable **spaces** on your Windows desktop. Open a space by hovering or clicking. With monitor profiles enabled, you can unplug a display, keep working from a temporary space, and restore the layout when the display returns.
 
-[**Download Widget Studio 0.7.11 for Windows x64 (ZIP)**](https://github.com/Inal-Eleev627/widget-studio/releases/download/v0.7.11/WidgetStudio-0.7.11-x64.zip) · [Release notes](https://github.com/Inal-Eleev627/widget-studio/releases/tag/v0.7.11)
+[**Download Widget Studio 0.8.1 · Windows x64 ZIP**](https://github.com/Inal-Eleev627/widget-studio/releases/download/v0.8.1/WidgetStudio-0.8.1-x64.zip) · [Release notes and SHA-256](https://github.com/Inal-Eleev627/widget-studio/releases/tag/v0.8.1) · [English guide](docs/QUICKSTART.en.txt) · [Инструкция на русском](docs/QUICKSTART.txt)
 
 ![The Design space expands under the pointer, reveals eight items, and collapses when the pointer leaves](docs/media/drop.gif)
 
-[Quick start](#quick-start) · [Folder conversion](#folder-conversion) · [Customization](#customize-a-drop) · [Controls](#controls) · [Build from source](#build-from-source) · [Benchmarks](#benchmarks) · [License](#license)
-
-## Monitor profiles in 0.8.0
-
-With the extra displays connected, press **Ctrl+M** in Studio. Enable **Remember monitor layouts**, click **Apply**, then **Refresh**. Check the profiles before disconnecting a display.
-
-Each disconnected profile opens as a temporary Drop on the right, with a landscape or portrait outline and a caption below. Use its context menu to deploy the profile to another display once or link that display for future use. Studio previews compatibility and asks before applying adjusted positions. Temporary Drops move desktop files, folders and shortcut files into individual `MonitorStorage` directories on the same volume. Paths change temporarily, including shared desktop paths for other users. Virtual icons and unavailable items stay in place. Studio journals transfers in `monitor-layout.bin` before moving anything. Keep both the journal and storage until restoration succeeds. Close locked files or resolve name conflicts and retry from **Monitors**. Auto-arrange may prevent exact restoration.
+[Get started](#quick-start) · [Monitor profiles](#monitor-profiles) · [Folders](#folder-conversion) · [Styles](#styles-and-motion) · [Controls](#controls) · [Storage and recovery](#storage-and-recovery) · [Build](#build-from-source) · [Benchmarks](#benchmarks) · [License](#license)
 
 ## Quick start
 
-1. On **Windows x64**, extract the full application package. If you cloned the repository or downloaded its source ZIP, [build from source](#build-from-source) first.
-2. Keep `WidgetStudio.exe`, `WidgetRuntime.exe`, and the `assets` folder together. Run `WidgetStudio.exe`. Select **EN** or **RU** next to **Help** to switch languages immediately. Studio remembers your choice.
-3. Select a space or choose **Add widget** under **Spaces**. Press **F2** to name it. Select **Simulate** and hover over the preview to try it without changing your desktop.
-4. Click **Apply** or press **Ctrl+S**. Hover over the drop on your desktop and drag files into it. The first real file replaces any sample icons.
+1. Extract the entire **Windows x64 ZIP** into a new folder. Keep `WidgetStudio.exe`, `WidgetRuntime.exe`, and `assets` together. The GitHub source archives require a [build](#build-from-source).
+2. Run `WidgetStudio.exe`. Select **EN** or **RU** beside **Help**. Studio remembers your language.
+3. Choose **Add widget** under **Spaces**, press **F2** to name the space, and try **Simulate** in the preview.
+4. Click **Apply** or press **Ctrl+S**. Hover over the space on your desktop and drag in a file. The first real item replaces the samples.
 
-Close the editor when you’re done. `WidgetRuntime.exe` keeps your spaces running. Double-click the tray icon to reopen Studio or choose **Exit widgets** from its menu to stop them. You can also run `WidgetRuntime.exe` directly to start saved spaces.
+You can close Studio after applying changes. **Widget Runtime** keeps the spaces on your desktop. Double-click its tray icon to reopen Studio. Choose **Exit widgets** to stop Runtime, or run `WidgetRuntime.exe` to start it again.
 
-![Widget Studio with three spaces, a live preview, and controls for tint, size, transparency, blur, ripple, and icon size](docs/media/studio.webp)
+![The editor shows saved spaces on the left, a desktop preview in the middle, and settings on the right](docs/media/studio.webp)
+
+## Monitor profiles
+
+**New since 0.7.11.** Studio remembers which desktop items belong to each display. Disconnecting an external display keeps spaces on the remaining display in place. Changing resolution or scaling adjusts the layout to the available work area.
+
+### Set up your displays
+
+1. Connect the displays in **Extend** mode and arrange your icons. For exact positioning, turn off **View → Auto arrange icons** in the Windows desktop menu.
+2. In Studio, press **Ctrl+M**. Turn on **Remember monitor layouts**. This feature is off by default.
+3. Leave **Temporary spaces for disconnected monitors** and **Automatically restore layouts** enabled for automatic transfer and return.
+4. Click **Apply**, then **Refresh**. Check the profiles and item counts before unplugging a display.
+
+### Disconnect and reconnect
+
+Each disconnected display with items gets a labeled Drop on the right of the primary desktop. Its outline follows the display orientation. The default sizes are 180 px collapsed and 1,200 px expanded, limited by the work area. Enable **Combine disconnected monitors in one space** for a single Drop. You can rename profiles and choose a tint in **Monitors**.
+
+Open a temporary Drop to use the original files. When the display returns, Studio moves the items back and asks Explorer to place their icons. With automatic restoration off, press **Ctrl+M** and choose **Restore last layout**.
+
+> [!IMPORTANT]
+> Temporary Drops move accessible files, folders, and shortcut files into individual directories on the same volume. Original paths change until restoration. Moving a public desktop item affects all users of that computer. Virtual system icons, locked files, and items Studio cannot safely move may remain visible. Read [Storage and recovery](#storage-and-recovery) before using profiles with shared files.
+
+### Use a different monitor
+
+Right-click an empty area of the temporary Drop, select the profile, then choose a connected display.
+
+| Command | Result |
+| --- | --- |
+| **Use once** | Restore on this display without saving a binding. |
+| **Add to profile** | Remember this display as another destination for the profile. |
+| **Prefer for profile** | Give this display priority when several linked displays are connected. Windows keeps its primary display setting. |
+
+Studio checks whether the items fit the target work area at its current scale. If positions need adjustment, review the proposed layout before accepting. If there is too little space, the current layout stays intact.
 
 ## Folder conversion
 
-Run Studio once to register its File Explorer commands for your Windows account. Right-click a folder. On Windows 11, open **Show more options** or press **Shift+F10**.
+Run Studio once to register the Explorer commands for your account. Right-click a folder. On Windows 11 choose **Show more options** or press **Shift+F10**.
 
-- On the desktop, choose **Convert to space**.
-- Elsewhere, choose **Move to Desktop and convert to space**. The widget appears on the desktop. The files stay on their original volume.
+- For a desktop folder, choose **Convert to space**.
+- For another folder, choose **Move to Desktop and convert to space**. The space appears on the desktop and the folder stays on its original volume.
 
-**Conversion moves the entire folder immediately.** The drop keeps its name and uses the default style. The original path disappears, so shortcuts and scripts that use it may stop working.
+**Conversion immediately moves the whole folder into storage.** Shortcuts or scripts that use its old path may stop working. If Windows requests permission to create storage, cancelling leaves the source in place.
 
-### Restore, hide, or remove a space
-
-| Goal | Action | What happens to the files |
+| Goal | Action | Result |
 | --- | --- | --- |
-| Get a regular folder back | Right-click the water or the saved space in Studio and choose **Restore folder…** | Current contents return to the original path. A space created in Studio becomes a desktop folder. The space record is removed. |
-| Temporarily hide a drop | Toggle the eye next to its name and click **Apply** | Its folder, contents, and settings stay in place. |
-| Remove only the widget | Select the space in Studio, press **Delete**, and click **Apply** | Its storage folder stays on disk. Studio shows the location if the folder contains files. |
+| Restore a folder | Right-click the space and choose **Restore folder…** | Current contents return to the original path. A space created in Studio becomes a desktop folder. An occupied name stops the operation. |
+| Hide a space | Toggle the eye in Studio and click **Apply** | Its contents, folder, and settings stay in place. |
+| Remove a widget | Select it in Studio, press **Delete**, and click **Apply** | The folder stays on disk. Studio shows its location if it contains files. |
+| Migrate an older linked folder | Choose **Move folder into space** in the desktop space menu | Studio moves the folder into storage and keeps the space settings. |
 
-Restoration includes files added since conversion. It stops if the destination name is taken. For an older space still linked to a desktop folder, right-click the water and choose **Move folder into space** to migrate it while keeping its settings.
+**Duplicate** copies appearance and references the original items. Deleting a referenced file deletes the original. Restoring a duplicate creates Windows shortcuts for external references.
 
-### Where files live
+## Styles and motion
 
-| Location | Contents |
+Choose a style from the list above the right panel. Use **Collapsed**, **Expanded**, and **Simulate** to check the result. **New** and **Pending changes** stay in the editor until you click **Apply**. Desktop file operations take effect immediately.
+
+| Style | Appearance and controls |
 | --- | --- |
-| `%LOCALAPPDATA%\WidgetStudio\spaces.ini` | Widget settings, original paths, sorting, manual placements, and external references |
-| `%LOCALAPPDATA%\WidgetStudio\ui.ini` | Language preference |
-| `%LOCALAPPDATA%\WidgetStudio\Spaces\<id>\` | Space contents on the profile volume |
-| `D:\WidgetStudio\Spaces\<id>\` | Example storage on another volume |
+| **Drop** | Choose water tint, transparency, blur, and hover ripple. Pick one of six shapes or draw a closed outline. |
+| **Nebula** | Set **Flow strength** or toggle **Inward edge flow**. Filaments move inward across about 16% of the local radius. The center and outer halo stay still. |
+| **Nova** | Plasma loops form and fade at different points around the expanded rim. Adjust **Shimmer strength** under **Style**. |
+| **Eclipse** | Golden filaments move along the rim as the flare brightens and fades over six seconds. Adjust the shimmer or switch it off. |
 
-Studio creates a directory for each space and reads its contents from disk. Changes in Explorer appear in the drop. If Windows denies access during setup, Studio requests permission. Cancelling leaves the source in place.
+For **Drop** and **Nebula**, the **Shape** tab stores separate collapsed and expanded outlines. Freehand paths close automatically. Nebula's [preset gallery](docs/design/nebula-gallery.md) includes Classic, Butterfly, Helix, Cat’s Eye, Hourglass, and Crab. Choose **∞ Infinity** or draw a crossing path to create a bright knot at each intersection. [Nova and Eclipse](docs/design/solar.md) use fixed shapes. Switching back restores the saved outlines.
 
-**Duplicate** copies the appearance and references the original items. **Deleting a referenced file deletes the original.** Deleting a `.lnk` or `.url` shortcut removes only that shortcut. Restoring a duplicate turns external references into Windows shortcuts.
+- **Style** sets collapsed and expanded sizes and the icon mode. **Match desktop** is the default. Choose **Small**, **Medium**, **Large**, or **Adaptive** as needed.
+- **Motion** sets the opening duration from 300 to 1,600 ms. New spaces start at 450 ms. Closing takes 80% of that time. **Lock position**, **Expand on click**, and **Snap to desktop icon grid** work independently for each space.
+- **Title** controls visibility, font, emphasis, color, shadow, and placement for each state. Drag the title in the preview or enter a position. Enable **Title below shape** for a centered desktop caption. Ordinary spaces start with the collapsed title hidden.
 
-## Choose a space style
-
-Select a space and open the list at the top of the right panel. Choose **Drop**, **Nebula**, **Nova** or **Eclipse**. Click **Apply** to update the desktop.
-
-When expanded, **Nova** grows and fades entire plasma loops in different sectors of the rim. **Eclipse** moves its golden filaments while its flare slowly brightens and fades over six seconds. Both have a fixed silhouette. The **Shape** tab and your saved outlines return when you switch back to Drop or Nebula. Adjust **Shimmer strength** or disable motion under **Style**. See [visual verification](docs/design/solar.md).
-
-For **Nebula**, under **Style**, adjust **Flow strength** or switch **Inward edge flow** off. Filaments travel inward across the luminous band for about 16% of the local radius. The outer halo and center stay still. Drag the small star at the top to move a collapsed nebula.
-
-Under **Shape**, choose **Collapsed** or **Expanded**. Each state has its own [gallery](docs/design/nebula-gallery.md) with Classic, Butterfly, Helix, Cat’s Eye, Hourglass and Crab. Select **∞ Infinity** or draw a crossing path to create a bright knot at each intersection. Use **Simulate** to preview it, then **Apply** to update the desktop. Spaces without a saved style start as drops. Styles share the blur/strength slider value and motion switch.
-
-## Customize a drop
-
-Select a space in **My widgets**. **New** and **Pending changes** stay in the editor until you click **Apply**. **Applied** means the saved settings match the preview. File operations on the desktop take effect immediately.
-
-| Tab | Settings |
-| --- | --- |
-| **Style** | Pick a water tint, transparency, blur, hover ripple, and icon size. Set the collapsed and expanded diameters independently, up to the monitor's work area. |
-| **Motion** | Set the opening duration from 300 to 1,600 ms. Closing takes 80% of that time. Enable **Snap to desktop icon grid** to align the collapsed space with desktop icons. |
-| **Shape** | Choose a circle, square, triangle, diamond, pentagon, or hexagon. Freehand outlines close automatically and may smooth deep indentations. **Restore drop shape** resets the outline. |
-| **Title** | Show or hide the name. Set the font, size, color, bold, italic, underline, and shadow. Drag the title in the preview or enter its position. Under **Collapsed**, enable **Title below shape** for a centered desktop caption. |
-
-Choose **Collapsed** or **Expanded** to edit the outline and title for that state. The collapsed title starts hidden. Click a number to enter a value directly. **Enter** or **Tab** confirms, **Esc** cancels, and out-of-range values snap to the nearest limit.
+Click a number to edit it. **Enter** or **Tab** confirms, **Esc** cancels, and out-of-range values snap to the nearest limit.
 
 | Collapsed title | Expanded shape |
 | --- | --- |
@@ -88,19 +96,13 @@ Choose **Collapsed** or **Expanded** to edit the outline and title for that stat
 
 ### On the desktop
 
-- **Inspect a file.** Rest the pointer on an icon or its label to see the full display name and details from Windows. The fields depend on the file type. You can also hover over folders and shortcuts.
-- **Keep several spaces open.** Enable **Expand on click** for each space under **Motion** or in its desktop context menu. Click a collapsed space to expand it. Click an empty spot in the upper quarter of that shape to collapse just that space.
-- **Lock position.** Enable this in the same menu or tab to prevent dragging the space. You can still select and move files.
-- **Move a space.** Drag the small bubble at the top of a collapsed drop. Near a screen edge, the drop expands toward available space and returns to its saved position.
-- **Align with desktop icons.** Right-click the water and choose **Snap to desktop icon grid**. The space aligns immediately and again when you release it after dragging. The lowest point of the collapsed shape, or the midpoint of a flat base, lines up with the bottom center of an icon. The caption stays below that point. Each space has its own setting.
-- **Arrange icons.** Drag an item to an empty spot or onto another item to swap them. Scrollable rows snap to cells. Drag beyond the outline to transfer files through Explorer.
-- **Sort.** Right-click the water and choose **Sort by**. Sort by name, size, type, or date modified in either direction. Folders come first. Moving an icon switches back to manual order.
-- **Scroll.** Use the wheel in the drop or preview. A bead on the right tracks your position. Rows follow the outline and reserve space for the title and two-line labels.
-- **Resize icons.** **Match desktop** is the default. Choose **Small**, **Medium**, **Large**, or **Adaptive** in Studio. A fixed size shrinks only when no complete cell fits.
+- **Keep several spaces open.** Enable **Expand on click** in **Motion** or the space menu. Click a collapsed space to open it. Click an empty spot in the upper quarter of the expanded shape to close just that space.
+- **Move a space.** Drag the handle at the top of the collapsed shape. Nebula uses a small star. **Lock position** prevents moving the space while keeping its items movable. Near a screen edge, a space opens toward the available room.
+- **Align and sort.** Enable **Snap to desktop icon grid** to align the base of a collapsed space with desktop icons. In a regular space, choose **Sort by** for name, size, type, or date modified. Folders come first. Dragging an icon switches back to manual order.
+- **Arrange items.** Drag to an empty spot or onto another icon to swap them. Drag outside the outline to transfer files through Explorer. Windows normally moves within a volume and copies across volumes. Hold **Ctrl** to copy, **Shift** to move, or **Ctrl+Shift** to create a shortcut.
+- **Browse large spaces.** Scroll with the wheel and use the indicator on the right to track your position. Hover over an icon or label to see file details. **Ctrl+A** includes items outside the view. Choose **Open space folder** to browse the directory in Explorer.
 
-Explorer normally moves files within a volume and copies them across volumes. While dragging, hold **Ctrl** to copy, **Shift** to move, or **Ctrl+Shift** to create a shortcut.
-
-### Keyboard and mouse
+### Keyboard and mouse in regular spaces
 
 | Desktop action | Control |
 | --- | --- |
@@ -116,29 +118,53 @@ Explorer normally moves files within a volume and copies them across volumes. Wh
 | Cancel a drag or clear selection | Esc |
 | Refresh contents | F5 |
 
+Temporary monitor Drops have a different command set. **Delete** and **Shift+Delete** are disabled there. Right-clicking an item opens its Windows context menu. Choosing **Delete** in that menu acts on the actual item.
+
 ### In Studio
 
-- **Navigate.** Use **Up** and **Down** to select a space, **Page Up** and **Page Down** to move eight rows, or **Home** and **End** to jump to either end.
-- **Manage a space.** Press **F2** to rename, **Ctrl+D** to duplicate, **Delete** to remove the widget, or **Shift+F10** for its menu.
-- **Save or get help.** Press **Ctrl+S** to apply changes or **F1** for help.
+| Action | Keys |
+| --- | --- |
+| Navigate the space list | Up, Down, Home, End, Page Up, Page Down |
+| Rename, duplicate, or remove a widget | F2, Ctrl+D, Delete |
+| Open the selected widget's menu | Shift+F10 |
+| Apply changes | Ctrl+S |
+| Open monitor profiles | Ctrl+M |
+| Open help | F1 |
 
-## Large collections
+## Storage and recovery
 
-Studio has no fixed limit on the number of spaces or items per space. Scroll to reach files outside the current view. **Ctrl+A** selects the entire list, including items outside the view. Choose **Open space folder** to browse the directory in Explorer.
+Open `%LOCALAPPDATA%\WidgetStudio` in Explorer to find the settings for your Windows account.
 
-The runtime requests icons only for visible items. It cancels obsolete requests as you scroll and keeps recently used icons in a bounded cache. Collapsing a drop shrinks its composition surface. Hiding it releases the window and its graphics resources. Applying changes keeps unaffected windows, their selection, and their scroll position.
+| File or directory | Purpose |
+| --- | --- |
+| `spaces.ini` | Spaces, appearance, paths, sorting, placements, and external references |
+| `ui.ini` | Language preference |
+| `Spaces\<id>\` | Contents of an ordinary space on the profile volume |
+| `monitor-settings.bin` | Monitor options, profile names, and device bindings |
+| `monitor-layout.bin` | Screen layouts, icon positions, and the transfer journal |
+| `MonitorStorage\<id>\` | One temporarily moved item per directory, keeping duplicate names separate |
 
-Large folders still need memory for names, paths, and sorting. Each visible space has its own window and graphics resources. Hide spaces you rarely use to reduce the desktop workload.
+On other volumes Studio uses directories such as `D:\WidgetStudio\Spaces\` and `D:\WidgetStudio\MonitorStorage\`. The shortcut file itself moves. Its target stays where it was.
+
+### What happens to my changes?
+
+- **Edited or renamed files** return with their changes. Studio tracks a rename by file identity. When an editor saves by replacing a file, Studio can recognize a single replacement at the expected path.
+- **Deleted files** stay deleted from the layout. The journal stores locations and identities, not file contents. To recover a deleted item, check the Windows Recycle Bin or your backups. Deleting a `.lnk` or `.url` removes only the shortcut.
+- **Items dragged back to the remaining desktop** stay there when the original monitor returns.
+- **Name conflicts and locked files** can delay a transfer. Studio preserves both sides of a name conflict. Close the file or move the conflicting item, then retry from **Monitors**.
+- **Interrupted transfers** resume from the last saved journal when Runtime restarts. Keep `monitor-layout.bin` and all `MonitorStorage` directories until recovery finishes. Studio checks the original and temporary locations before taking further action.
 
 ## Updates and removal
 
-- To update, extract the new package into a separate directory and start its editor. Studio prompts you about unsaved changes and switches running widgets to the new version. Automatic startup is off.
-- Older builds cannot load collections that exceed their limits. Back up `spaces.ini` before downgrading.
-- Before uninstalling, restore any folders you want back, exit Studio and the widgets, then run `.\WidgetStudio.exe --remove-folder-menu`. The next normal launch registers the commands again.
+**Update.** Extract the full ZIP into a separate directory and run the new `WidgetStudio.exe`. Studio prompts you about unsaved edits and switches running widgets to the new version. The two executables are unsigned.
+
+**Remove or downgrade.** Disable temporary spaces and apply the change. Verify that your files have returned, including those from disconnected monitors. Restore any converted folders you want back, then exit Studio and choose **Exit widgets** from the tray. Back up your settings and files before using an older version. Earlier builds may not understand a pending journal or large collections.
+
+To unregister the Explorer commands, run `.\WidgetStudio.exe --remove-folder-menu` from the application folder. The next normal launch registers the commands again.
 
 ## Build from source
 
-Install **Desktop development with C++** and a Windows SDK that includes `fxc.exe` through Visual Studio Installer. Use CMake 3.24 or newer with a generator for your Visual Studio version. Run these commands in PowerShell 7 from the repository root.
+Use Windows x64, PowerShell 7, and CMake 3.24 or newer. In Visual Studio Installer, install **Desktop development with C++** and a Windows SDK that includes `fxc.exe`. Run the following in the repository root.
 
 ```powershell
 cmake --preset windows-x64
@@ -148,13 +174,17 @@ cmake --install out/windows-x64 --config Release --prefix out/WidgetStudio
 & .\out\WidgetStudio\WidgetStudio.exe
 ```
 
-The install step puts both executables, the assets, the English and Russian quick start guides, and [LICENSE](LICENSE) in `out/WidgetStudio/`. For a debug build, use the `debug` build and test presets and install with `--config Debug`.
+The installed folder contains the editor, Runtime, assets, both quick start guides, and [LICENSE](LICENSE). For Debug, use the `debug` build and test presets, then install with `--config Debug`.
 
-If CTest still launches Windows PowerShell for `benchmarks.reports` after you install PowerShell 7, run `cmake --preset windows-x64 -Ubench_shell` to refresh the cached path.
+### Verify monitor transfers
+
+Run `ctest --preset release -R monitor --output-on-failure` for the monitor suite. It covers profile matching, snapshot validation, Shell capture, transfers in temporary directories, and simulated disconnects with delayed Explorer updates.
+
+For a physical check, put test files and a shortcut on a second display. [Enable profiles](#set-up-your-displays), check the item counts, and disconnect that display. Edit a file through the temporary Drop. Reconnect and verify the saved edit and icon positions. Check that the first screen's spaces stayed in place.
 
 ### Additional checks
 
-Run these individually from the repository root in an interactive Windows session. The last command temporarily adds an empty folder to your desktop.
+Run these separately in an interactive Windows session. The last check creates and removes an empty desktop folder. It uses isolated settings and requires the desktop and temporary directory to share a volume.
 
 ```powershell
 $bin = ".\out\windows-x64\bin\Release"
@@ -163,54 +193,38 @@ $bin = ".\out\windows-x64\bin\Release"
 & "$bin\conversion_tests.exe" --live-desktop
 ```
 
-The desktop test checks hidden widgets under Explorer. The idle test measures two stationary widgets for 60 seconds. The live test checks that the folder icon disappears on conversion and returns on restore without pressing F5. It uses separate settings, cleans up the test folder, and requires the desktop and temporary directory to share a volume.
+The desktop check tests hidden widgets under Explorer. The idle check measures two stationary widgets for 60 seconds.
 
 ## Benchmarks
 
-Use a Git checkout and an interactive Windows session. From the repository root, run a Release benchmark and open the offline charts in PowerShell 7.
+From a Git checkout in an interactive Windows session, run `.\benchmarks\run.ps1 -Open` in PowerShell 7. To compare with 0.6.1, include commit `14ac4c7` in your checkout and run `.\benchmarks\run.ps1 -CompareBaseline -Stress -Idle -Open`. This adds large collections and 60 seconds of idle measurement per version.
 
-```powershell
-.\benchmarks\run.ps1 -Open
-```
+The runner writes JSON reports under `benchmarks/results/`, keyed by product version and full Git commit. A successful rerun replaces the report for that key. Use `.\benchmarks\view.ps1 -Open` to compare median and p95 timings, resource use, and idle behavior in the offline charts. See the [benchmark guide](benchmarks/README.md).
 
-To compare against 0.6.1, make sure your checkout includes commit `14ac4c7`. The command below also tests large collections on the current build and measures 60 seconds of idle time per version.
-
-```powershell
-.\benchmarks\run.ps1 -CompareBaseline -Stress -Idle -Open
-```
-
-Each run writes one JSON file per build to `benchmarks/results/` and refreshes the offline `index.html`. The filename combines the product version and full Git commit. A successful rerun replaces the complete report for that key.
-
-Run `.\benchmarks\view.ps1 -Open` to reopen saved reports. Select two builds to compare median and p95 timings, resource use, and idle behavior. See the [benchmark guide and measured results](benchmarks/README.md).
+If CTest picks Windows PowerShell for `benchmarks.reports`, install PowerShell 7 and refresh the cached path with `cmake --preset windows-x64 -Ubench_shell`.
 
 ## Project layout
 
 | Directory | Responsibility |
 | --- | --- |
-| [src/studio](src/studio) | Editor, preview, and version handoff |
-| [src/runtime](src/runtime) | Desktop windows, input, and tray menu |
-| [src/core](src/core) | Settings, storage, sorting, localization, and Windows Shell operations |
+| [src/studio](src/studio) | Editor, preview, monitor settings, and version handoff |
+| [src/runtime](src/runtime) | Desktop windows, tray, input, and monitor sessions |
+| [src/core](src/core) | Spaces, localization, Shell operations, layout planning, and the transfer journal |
 | [src/widgets/drop](src/widgets/drop) | Expansion and collapse timing |
-| [src/graphics](src/graphics) and [shaders](shaders) | Icon layout, hit testing, water rendering, and HLSL shaders |
-| [src/platform](src/platform) | Explorer commands, app icons, and frame scheduling |
-| [benchmarks](benchmarks) | Manual performance tests and baseline comparison |
-| [tests](tests) | Unit tests and Windows integration checks |
+| [src/graphics](src/graphics) and [shaders](shaders) | Icon layout, hit testing, styles, and HLSL shaders |
+| [src/platform](src/platform) | Explorer commands, application icons, and frame scheduling |
+| [tests](tests) and [benchmarks](benchmarks) | Automated checks and performance comparisons |
 
-The editor and runtime share a C++20 renderer built on Direct3D 11, Direct2D, and DirectWrite. DirectComposition presents the desktop surface. The runtime can fall back to layered windows or WARP software rendering. Animation targets the monitor's refresh rate and stops requesting frames when the scene settles.
+Studio and Runtime share a C++20 renderer built on Direct3D 11, Direct2D, and DirectWrite. DirectComposition presents desktop surfaces. Layered windows and WARP provide fallbacks. Runtime requests icons for visible items, cancels obsolete loads, and limits its icon cache. Collapsing a space shrinks its surface. Hiding it releases its window and graphics resources.
 
 ## Contributing
 
-For a bug report, include the Windows version, display scaling, widget settings, and steps to reproduce. For a file transfer issue, mention whether the source and destination share a volume. Remove personal paths and filenames from screenshots.
+Include the Windows version, scaling, widget settings, and reproduction steps in a bug report. For display issues, include monitor orientation, work areas, and connection order. For transfer issues, mention whether the source and destination share a volume. Remove personal paths and filenames from screenshots.
 
-For a code change, add a regression test where applicable and run the Release and Debug test suites. See the [development guidelines](AGENTS.md) and [performance checks](docs/performance.md) in Russian.
-
-Submit a pull request from a public fork. You keep copyright in your contributions and license them under the same terms as the project.
+Add a regression test for behavior changes and run the Release and Debug suites. See the [development guidelines](AGENTS.md) and [performance checks](docs/performance.md) in Russian. Submit a pull request from a public fork. You keep copyright in your contributions and license them under the same terms as the project.
 
 ## License
 
-Widget Studio is source-available under the [Widget Studio License 1.0](LICENSE).
+Widget Studio is source-available under the [Widget Studio License 1.0](LICENSE). Personal use and internal company use are permitted. Public forks must remain public under the same license. Local development and testing can stay private.
 
-- **Personal and company use.** You can run Widget Studio at home or at work, including inside a for-profit company. You do not need to publish your files or settings.
-- **Public forks.** You can clone, modify, build, and share the app for free. Keep every hosted fork public under the same license. Local development and testing can stay private.
-- **Modified builds.** Before sharing or deploying a modified version, even internally, publish its complete source and build instructions. Include a link to the exact public revision with the build.
-- **No monetization.** You cannot sell the app or a fork, charge for features or access, earn ad revenue from it, or bundle it with a paid product or service.
+Before distributing or deploying a modified build, including internally, publish its complete source and build instructions. Include a link to the exact public revision. The license prohibits monetization, including sales, paid features, advertising, and bundling with paid offerings.
