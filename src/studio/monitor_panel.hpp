@@ -202,8 +202,8 @@ class MonitorPanel {
         add(L"BUTTON", tr(L"Отвязать", L"Unlink"), WS_TABSTOP, RemoveDevice, 501, 446, 145, 31);
         add(L"BUTTON", tr(L"Назначить приоритетным", L"Prefer for profile"), WS_TABSTOP, PreferDevice, 657, 446, 219, 31);
         add(L"STATIC", L"", 0, Details, 24, 487, 852, 40);
-        add(L"STATIC", tr(L"Если Проводник не позволяет безопасно скрыть отдельные значки, оригиналы остаются видимыми. Исходный монитор сохраняется в профиле. Приоритет не меняет основной дисплей Windows.",
-                           L"When Explorer cannot safely hide individual icons, originals remain visible. The original monitor stays linked. Profile priority does not change the Windows primary display."), 0, 0, 24, 529, 852, 50);
+        add(L"STATIC", tr(L"Временная капля перемещает файлы и ярлыки на том же диске. Пути временно меняются. Перенос общих значков затрагивает всех пользователей.",
+                           L"Temporary Drops move files and shortcuts on the same volume. Paths change temporarily. Moving shared desktop items affects all users."), 0, 0, 24, 529, 852, 50);
         add(L"BUTTON", tr(L"Восстановить на выбранном", L"Restore / transfer to selected"), WS_TABSTOP, RestoreProfile, 24, 586, 280, 34);
         add(L"BUTTON", tr(L"Использовать однократно", L"Use once"), WS_TABSTOP, Once, 316, 586, 240, 34);
         add(L"BUTTON", tr(L"Восстановить последнюю раскладку", L"Restore last layout"), WS_TABSTOP, RestoreAll, 568, 586, 308, 34);

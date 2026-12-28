@@ -170,9 +170,16 @@ bool MonitorFiles::reconcile(Profile& profile) const {
         }
         // Interrupted before moving, or after returning but before the next snapshot.
         if (file_identity(back) == e.id) {
+            // An empty slot left behind by a user drag is distinct from a completed
+            // return (slot removed) or a staged intent that has not moved yet.
+            if (present && !RemoveDirectoryW(dir.c_str())) {
+                ok = false;
+                return false;
+            }
+            const bool dragged = present && known != source && profile.deployment.empty();
             e.path = back.wstring();
-            cancel(e);
-            return false;
+            clear(e);
+            return dragged;
         }
         if (!present) {
             ok = false;

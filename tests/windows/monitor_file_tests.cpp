@@ -128,6 +128,14 @@ int main() {
     fs::remove(item.path);
     CHECK(files.reconcile(pending) && pending.entries.empty());
 
+    // Dragging a parked item back to the remaining desktop explicitly releases its profile.
+    fs::rename(root / "moved", a);
+    Entry dragged{file_identity(a), L"Notes", a};
+    CHECK(files.prepare(dragged) && files.park(dragged));
+    pending.entries = {dragged};
+    fs::rename(dragged.path, a);
+    CHECK(files.reconcile(pending) && pending.entries.empty() && file_identity(a) == dragged.id);
+
     // Compare the same snapshot with and without the runtime's unchanged-write filter.
     State workload;
     auto& many = workload.profiles.emplace_back();

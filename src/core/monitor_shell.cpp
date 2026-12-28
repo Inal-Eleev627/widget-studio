@@ -1,4 +1,5 @@
 #include "monitor_shell.hpp"
+#include "monitor_files.hpp"
 #include <shlobj.h>
 #include <exdisp.h>
 #include <shlguid.h>
@@ -59,26 +60,7 @@ std::wstring identity(IShellItem* item, const std::wstring& path) {
         const auto parsing = display_name(item, SIGDN_DESKTOPABSOLUTEPARSING);
         return parsing.empty() ? std::wstring{} : L"shell:" + parsing;
     }
-    // Open the desktop entry itself, including shortcuts and reparse points.
-    // The target of a link is not its identity. Sharing permits ordinary rename.
-    const HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return {};
-    FILE_ID_INFO info{};
-    const bool found = GetFileInformationByHandleEx(file, FileIdInfo, &info, sizeof(info)) != FALSE;
-    CloseHandle(file);
-    if (!found) return {};
-    constexpr wchar_t digits[] = L"0123456789abcdef";
-    std::wstring result = L"file:";
-    for (int bit = 60; bit >= 0; bit -= 4)
-        result += digits[(info.VolumeSerialNumber >> bit) & 15];
-    result += L':';
-    for (const auto byte : info.FileId.Identifier) {
-        result += digits[byte >> 4];
-        result += digits[byte & 15];
-    }
-    return result;
+    return file_identity(path);
 }
 bool read(Desktop& desktop, std::vector<Row>& rows, bool& automatic) {
     const HRESULT arranged = desktop.folder->GetAutoArrange();
@@ -268,44 +250,5 @@ bool reveal() {
     Desktop desktop;
     ComPtr<IShellView> view;
     return desktop.open() && SUCCEEDED(desktop.folder.As(&view)) && SUCCEEDED(view->Refresh());
-}
-bool conceal(const std::vector<Entry>& icons) {
-    if (icons.empty()) return true;
-    Apartment apartment;
-    PhysicalPixels physical;
-    Desktop desktop;
-    std::vector<Row> rows;
-    bool automatic = false;
-    ComPtr<IShellFolderView> visual;
-    ComPtr<IShellView> view;
-    if (!desktop.open() || !read(desktop, rows, automatic) ||
-        FAILED(desktop.folder.As(&visual)) || FAILED(desktop.folder.As(&view))) return false;
-    std::set<std::wstring> wanted;
-    for (const auto& icon : icons)
-        if (icon.widget || icon.path.empty() || icon.id.empty() || !wanted.insert(icon.id).second) return false;
-    // Validate the entire request before the first visual omission.
-    for (const auto& id : wanted) {
-        const auto found = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
-            return row.entry.id == id && !row.entry.path.empty();
-        });
-        if (found == rows.end()) return false;
-    }
-    for (const auto& row : rows) {
-        if (!wanted.contains(row.entry.id)) continue;
-        UINT removed = 0;
-        // A null PIDL can clear the entire view on older Shell implementations.
-        if (!row.child || FAILED(visual->RemoveObject(row.child.get(), &removed))) {
-            view->Refresh();
-            return false;
-        }
-    }
-    std::vector<Row> after;
-    if (!read(desktop, after, automatic) || std::any_of(after.begin(), after.end(), [&](const auto& row) {
-            return wanted.contains(row.entry.id);
-        })) {
-        view->Refresh();
-        return false;
-    }
-    return true;
 }
 } // namespace studio::monitors
