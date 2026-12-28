@@ -1,4 +1,19 @@
-Widget Studio 0.7.11  /  Windows x64
+Widget Studio 0.8.0  /  Windows x64
+
+Monitor profiles
+
+Connect your displays and press Ctrl+M. Enable Remember monitor layouts,
+choose Apply, then Refresh. Check the profiles and item counts before
+unplugging a monitor.
+
+A disconnected display appears as a labeled Drop on the right, matching
+its orientation. The default sizes are 180 and 1200 pixels within the
+work area. New spaces take 450 ms to expand.
+
+Use the Drop menu to deploy to another display once or link it to the
+profile. Review adjusted positions for a partial fit. Windows auto-arrange
+can prevent exact restoration. When Explorer cannot hide individual icons,
+they also stay visible on the desktop. Files retain their original paths.
 
 Choose a style
 

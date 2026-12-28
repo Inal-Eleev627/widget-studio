@@ -8,6 +8,12 @@ Group files, folders, and shortcuts into **spaces** on your Windows desktop. Hov
 
 [Quick start](#quick-start) · [Folder conversion](#folder-conversion) · [Customization](#customize-a-drop) · [Controls](#controls) · [Build from source](#build-from-source) · [Benchmarks](#benchmarks) · [License](#license)
 
+## Monitor profiles in 0.8.0
+
+With the extra displays connected, press **Ctrl+M** in Studio. Enable **Remember monitor layouts**, click **Apply**, then **Refresh**. Check the profiles before disconnecting a display.
+
+Each disconnected profile opens as a temporary Drop on the right, with a landscape or portrait outline and a caption below. Use its context menu to deploy the profile to another display once or link that display for future use. Studio previews compatibility and asks before applying adjusted positions. On Windows configurations that prevent hiding individual icons, the original desktop icons remain visible. Auto-arrange may prevent exact restoration.
+
 ## Quick start
 
 1. On **Windows x64**, extract the full application package. If you cloned the repository or downloaded its source ZIP, [build from source](#build-from-source) first.

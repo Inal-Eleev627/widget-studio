@@ -76,6 +76,16 @@ The Windows runtime and Studio hover preview SHALL target the current window mon
 - **WHEN** current display information or high-resolution timing is unavailable
 - **THEN** the scheduler falls back to a safe refresh estimate or compatible timer without preventing completion and cancellation
 
+### Requirement: Начальная длительность раскрытия
+
+Для новых пространств всех стилей Студия и Runtime SHALL использовать длительность раскрытия 450 мс по умолчанию.
+
+#### Scenario: Сохранённые настройки
+
+- **WHEN** пользователь открывает ранее созданное пространство с сохранённой длительностью
+- **THEN** используется сохранённое значение
+- **AND** новые обычные и временные пространства получают 450 мс
+
 ## Verification
 
 [Тесты модели](../../../tests/drop_motion_tests.cpp) выполняются командой `ctest --preset release -R drop.motion`.

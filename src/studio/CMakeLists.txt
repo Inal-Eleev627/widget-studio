@@ -1,4 +1,4 @@
-add_executable(WidgetStudio WIN32 editor.cpp startup.cpp startup.hpp resize_cache.hpp title_panel.hpp shape_pad.hpp shape_presets_panel.hpp numeric_value.hpp)
+add_executable(WidgetStudio WIN32 editor.cpp startup.cpp startup.hpp resize_cache.hpp title_panel.hpp shape_pad.hpp shape_presets_panel.hpp numeric_value.hpp monitor_panel.hpp)
 add_dependencies(WidgetStudio WidgetRuntime)
 target_sources(WidgetStudio PRIVATE ../platform/explorer_menu.cpp ../platform/explorer_menu.hpp)
 target_link_libraries(WidgetStudio PRIVATE advapi32)

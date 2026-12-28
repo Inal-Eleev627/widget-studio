@@ -9,6 +9,7 @@
 #include "shape_pad.hpp"
 #include "shape_presets_panel.hpp"
 #include "title_panel.hpp"
+#include "monitor_panel.hpp"
 #include "core/diameters.hpp"
 #include "core/folder_drop.hpp"
 #include "graphics/drop_renderer.hpp"
@@ -50,6 +51,7 @@ enum Action {
     Restore,
     Apply,
     Help,
+    Monitors,
     Russian,
     English,
     Closed,
@@ -954,6 +956,7 @@ struct Editor {
         if (brand)
             g.DrawImage(brand.get(), RectF{25, 9, 30, 30});
         text(g, L"Widget Studio", {65, 0, 320, 47}, 20);
+        button(g, {1230, 5, 218, 38}, studio::ui::english ? L"Monitors · Ctrl+M" : L"Мониторы · Ctrl+M", Monitors);
         text(g, L"—", {1478, 0, 64, 47}, 23, ink, false, StringAlignmentCenter);
         hit({1478, 0, 64, 47}, -1);
         text(g, L"□", {1542, 0, 64, 47}, 24, ink, false, StringAlignmentCenter);
@@ -1286,7 +1289,9 @@ struct Editor {
             select_space(static_cast<size_t>(std::clamp(next, std::ptrdiff_t{0}, last)));
             return true;
         }
-        if (key == VK_F1)
+        if (key == 'M' && control)
+            action(Monitors);
+        else if (key == VK_F1)
             action(Help);
         else if (key == VK_F2)
             action(Rename);
@@ -1390,7 +1395,7 @@ struct Editor {
             style_menu_open = false;
         finish_numeric();
         if (model.spaces.empty() && id > 0 && id != Add && id != Apply && id != Help && id != English &&
-            id != Russian)
+            id != Russian && id != Monitors)
             return;
         if (!model.spaces.empty() && !model.current().supports_shape() &&
             (id == TabShape || id == ResetShape || id == InfinityShape ||
@@ -1479,6 +1484,9 @@ struct Editor {
             status.clear();
         } else
             switch (id) {
+            case Monitors:
+                if (!isolated) studio::MonitorPanel::show(window);
+                break;
             case Add:
             case Duplicate:
                 if (id == Add ? model.add() : model.duplicate()) {
@@ -1753,6 +1761,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             if (p.x > r.right - b)
                 return HTRIGHT;
         }
+        if (e->action_at(static_cast<float>(p.x) / e->sx, static_cast<float>(p.y) / e->sy) == Monitors)
+            return HTCLIENT;
         if (static_cast<float>(p.y) < 48 * e->sy && static_cast<float>(p.x) < 1478 * e->sx)
             return HTCAPTION;
         return HTCLIENT;
@@ -2357,6 +2367,12 @@ bool tests(Editor& e) {
     const auto full = e.paints;
     if (e.action_at(90, 885) != Help || !e.key_action(VK_F1, false, false) || e.model.dirty)
         return false;
+    if (e.action_at(1320, 24) != Monitors || !e.key_action('M', true, false) || e.model.dirty)
+        return false;
+    POINT monitor_button{static_cast<LONG>(1320 * e.sx), static_cast<LONG>(24 * e.sy)};
+    ClientToScreen(e.window, &monitor_button);
+    if (SendMessageW(e.window, WM_NCHITTEST, 0, MAKELPARAM(monitor_button.x, monitor_button.y)) != HTCLIENT)
+        return false;
     e.sizing = true;
     for (int i = 1; i <= 12; ++i)
         e.display(dc, 1200 + i * 20, 680 + i * 8);
@@ -2872,7 +2888,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
                 if (!window)
                     result = 4;
                 else if (test) {
-                    result = tests(editor) && GetClassLongPtrW(window, GCLP_HICON) &&
+                    result = tests(editor) && studio::MonitorPanel::test(window) && GetClassLongPtrW(window, GCLP_HICON) &&
                                      GetClassLongPtrW(window, GCLP_HICONSM)
                                  ? 0
                                  : 5;

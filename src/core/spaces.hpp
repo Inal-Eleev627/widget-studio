@@ -39,7 +39,7 @@ struct SpaceSettings {
     int tint = 0;          // 0 blue, 1 lilac, 2 peach, 3 mint, 4 pink
     int transparency = 65; // 0..100
     int blur = 18;         // 0..36
-    int duration = 840;    // 300..1600 ms
+    int duration = 450;    // 300..1600 ms
     SpaceStyle style = SpaceStyle::Drop;
     bool cosmic() const { return style != SpaceStyle::Drop; }
     bool supports_shape() const { return style == SpaceStyle::Drop || style == SpaceStyle::Nebula; }
@@ -70,6 +70,7 @@ struct SpaceSettings {
 };
 struct Space : SpaceSettings {
     std::vector<Item> items;
+    std::wstring monitor_profile; // Runtime-only projection, never part of spaces.ini.
     bool operator==(const Space&) const = default;
 };
 void merge_layout(Space& current, const Space& edited);

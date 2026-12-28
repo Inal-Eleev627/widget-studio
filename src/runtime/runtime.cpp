@@ -5,6 +5,7 @@
 #include "core/shell_ops.hpp"
 #include "core/folder_drop.hpp"
 #include "selection.hpp"
+#include "monitor_session.hpp"
 #include "file_tooltip.hpp"
 #include "core/diameters.hpp"
 #include <commctrl.h>
@@ -15,6 +16,7 @@
 #include "widgets/nebula/flow.hpp"
 #include <windows.h>
 #include <windowsx.h>
+#include <dbt.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -122,6 +124,7 @@ struct Widget {
     unsigned activations = 0;
     std::wstring rename_path;
     POINT press_local{};
+    const studio::Space* parked_space(const studio::Item& item) const;
     studio::shell::Paths selected_paths() const;
     void activate();
     void sync(bool force);
@@ -187,6 +190,8 @@ struct App {
     bool test;
     HWND control = nullptr;
     HWND desktop = nullptr;
+    studio::monitors::Session monitors;
+    void reveal_space(const studio::Space& source);
     HWINEVENTHOOK desktop_hook = nullptr;
     // Out-of-context events run on the installing runtime thread.
     inline static thread_local App* observer = nullptr;
@@ -277,12 +282,12 @@ bool Widget::create() {
         return false;
     reflow();
     if (!app.test) {
-        if (studio::ensure_folder(space)) {
+        if (space.monitor_profile.empty() && studio::ensure_folder(space)) {
             watch.watch(window, space);
         }
         AddClipboardFormatListener(window);
         target.attach(
-            window, [this] { return &space; }, [this] { folder_updated(); },
+            window, [this] { return space.monitor_profile.empty() ? &space : nullptr; }, [this] { folder_updated(); },
             [this](POINT client) {
                 const POINT local = from_client(client);
                 app.tooltip.dismiss(window);
@@ -329,9 +334,12 @@ void Widget::place_on(const studio::Diameters& monitor, POINT requested) {
         requested.y = work.top + (height + (2 * (offset / cols) + 1 - rows) * dy) / 2;
     }
     const int old_side = frame.side;
-    open_px = monitor.pixels(space.expanded_size);
+    const auto pixels = [&](int size) {
+        return space.monitor_profile.empty() ? monitor.pixels(size) : std::min(size, monitor.limit());
+    };
+    open_px = pixels(space.expanded_size);
     monitor_scale = monitor.dpi / 96.f;
-    const auto surface = studio::surface_size(space, monitor.pixels(space.size), open_px, monitor_scale,
+    const auto surface = studio::surface_size(space, pixels(space.size), open_px, monitor_scale,
                                               monitor.limit());
     closed_px = surface.closed;
     frame.side = surface.side;
@@ -614,7 +622,9 @@ void Widget::place_items(POINT point) {
         changed =
             studio::water::place_selection(space, frame, {point.x - press_local.x, point.y - press_local.y});
     }
-    if (changed) {
+    if (changed && !space.monitor_profile.empty()) {
+        app.monitors.reposition(space);
+    } else if (changed) {
         if (space.sort_by != studio::SortBy::Manual) {
             studio::sort_items(space, studio::SortBy::Manual, false);
             for (auto& item : space.items)
@@ -711,6 +721,8 @@ void Widget::pointer_move(POINT point, WPARAM keys) {
         leave();
 }
 bool App::persist(const Widget& widget, const std::function<void(studio::Space&)>& change) {
+    if (!widget.space.monitor_profile.empty())
+        return false;
     studio::ConfigUpdate guard;
     if (!guard)
         return false;
@@ -747,32 +759,84 @@ void Widget::save_position() {
     render();
     automatic = false;
     const int x = space.x, y = space.y;
+    if (!space.monitor_profile.empty()) {
+        saved_center = {x, y};
+        display.capture(saved_center);
+        return;
+    }
     if (app.persist(*this, [=](studio::Space& value) {
             value.x = x;
             value.y = y;
         })) {
         saved_center = {x, y};
         display.capture(saved_center);
+        app.monitors.forget(space.id);
     }
+}
+const studio::Space* Widget::parked_space(const studio::Item& item) const {
+    if (!space.monitor_profile.empty() && !item.path.empty())
+        for (const auto& saved : app.monitors.parked)
+            if (studio::space_folder(saved) == item.path)
+                return &saved;
+    return nullptr;
 }
 studio::shell::Paths Widget::selected_paths() const {
     studio::shell::Paths paths;
-    for (size_t i = 0; i < space.items.size(); ++i)
-        if (frame.selected[i] && !space.items[i].path.empty())
-            paths.push_back(space.items[i].path);
+    for (size_t i = 0; i < space.items.size(); ++i) {
+        const auto& item = space.items[i];
+        // Never expose a parked widget's backing store as a draggable folder.
+        if (frame.selected[i] && !item.path.empty() && !item.path.starts_with(L"shell:") && !parked_space(item))
+            paths.push_back(item.path);
+    }
     return paths;
 }
+void App::reveal_space(const studio::Space& source) {
+    for (const auto& item : widgets)
+        if (item->space.id == source.id) {
+            item->enter({item->frame.side / 2, item->frame.side / 2}, true);
+            return;
+        }
+    auto copy = source;
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    copy.x = (work.left + work.right) / 2;
+    copy.y = (work.top + work.bottom) / 2;
+    auto widget = std::make_unique<Widget>(*this, std::move(copy), widgets.size());
+    if (widget->create()) {
+        const auto half = widget->frame.side / 2;
+        widget->enter({half, half}, true);
+        widgets.push_back(std::move(widget));
+    }
+}
+
 void Widget::activate() {
     if (app.test) {
         ++activations;
         return;
     }
-    for (size_t i = 0; i < space.items.size(); ++i)
-        if (frame.selected[i] && space.items[i].sample < 0 && !studio::open_item(space.items[i]))
-            MessageBoxW(window, space.items[i].path.c_str(), studio::ui::open_error(),
-                        MB_OK | MB_ICONWARNING);
+    for (size_t i = 0; i < space.items.size(); ++i) {
+        const auto& item = space.items[i];
+        if (!frame.selected[i] || item.sample >= 0)
+            continue;
+        if (!space.monitor_profile.empty()) {
+            if (const auto* child = parked_space(item)) {
+                app.reveal_space(*child);
+                continue;
+            }
+            if (item.path.starts_with(L"shell:::{")) {
+                ShellExecuteW(window, L"open", item.path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                continue;
+            }
+        }
+        if (!studio::open_item(item))
+            MessageBoxW(window, item.path.c_str(), studio::ui::open_error(), MB_OK | MB_ICONWARNING);
+    }
 }
 void Widget::sync(bool force) {
+    if (!space.monitor_profile.empty()) {
+        app.monitors.schedule(false, !force);
+        return;
+    }
     if (app.test)
         return;
     if (studio::refresh_folder(space) || force)
@@ -816,7 +880,7 @@ void Widget::focus_window() {
     }
 }
 void Widget::paste(bool as_link) {
-    if (!app.test && studio::ensure_folder(space)) {
+    if (!app.test && space.monitor_profile.empty() && studio::ensure_folder(space)) {
         studio::shell::paste(window, studio::space_folder(space), as_link);
         sync(false);
     }
@@ -855,7 +919,7 @@ void Widget::key(UINT key, bool ctrl, bool shift, bool alt) {
         activate();
         return;
     }
-    if (app.test)
+    if (app.test || !space.monitor_profile.empty())
         return;
     const auto paths = selected_paths();
     if (ctrl && key == 'V') {
@@ -1037,6 +1101,7 @@ bool Widget::toggle_grid() {
     if (saved) {
         saved_center = {space.x, space.y};
         display.capture(saved_center);
+        app.monitors.forget(space.id);
         automatic = false;
     } else {
         space.snap_to_grid = !space.snap_to_grid;
@@ -1077,6 +1142,10 @@ void Widget::context(POINT point) {
     if (!paths.empty()) {
         studio::shell::context(window, paths, point);
         after_operation(paths);
+        return;
+    }
+    if (!space.monitor_profile.empty()) {
+        app.monitors.menu(window, space, point);
         return;
     }
     HMENU menu = CreatePopupMenu();
@@ -1446,9 +1515,16 @@ void App::set_desktop(HWND host) {
     desktop_hook = SetWinEventHook(
         EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr,
         [](HWINEVENTHOOK hook, DWORD, HWND hwnd, LONG object, LONG child, DWORD, DWORD) {
-            if (observer && hook == observer->desktop_hook && hwnd == observer->desktop &&
-                object == OBJID_WINDOW && child == CHILDID_SELF)
+            if (!observer || hook != observer->desktop_hook)
+                return;
+            if (hwnd == observer->desktop && object == OBJID_WINDOW && child == CHILDID_SELF)
                 PostMessageW(observer->control, desktop_moved, 0, reinterpret_cast<LPARAM>(hwnd));
+            else if (object == OBJID_CLIENT && child > 0 && observer->monitors.enabled() &&
+                     IsChild(observer->desktop, hwnd)) {
+                wchar_t name[32]{};
+                if (GetClassNameW(hwnd, name, 32) && !wcscmp(name, WC_LISTVIEWW))
+                    PostMessageW(observer->control, studio::monitors::item_moved, 0, 0);
+            }
         },
         0, thread, WINEVENT_OUTOFCONTEXT);
     if (desktop_hook)
@@ -1537,8 +1613,11 @@ void App::reload() {
             return;
         }
     }
+    if (!test)
+        monitors.refresh(control, loaded);
     auto& next = test ? spaces : loaded;
-    space_count = next.size();
+    const auto temporary_count = std::ranges::count_if(next, [](const auto& s) { return !s.monitor_profile.empty(); });
+    space_count = next.size() - temporary_count;
     const auto desktops = test ? studio::Desktops{} : studio::desktop_paths();
     auto old = std::move(widgets);
     widgets.clear();
@@ -1589,6 +1668,10 @@ void App::reload() {
         widgets.push_back(std::move(widget));
     }
     old.clear();
+    if (!test)
+        monitors.published(temporary_count == std::ranges::count_if(widgets, [](const auto& w) {
+            return !w->space.monitor_profile.empty() && IsWindowVisible(w->window);
+        }));
     reloading = false;
 }
 void App::add_tray() {
@@ -1635,6 +1718,7 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
     if (app) {
         if (message == studio::ui::language_message) {
             studio::ui::use_language(wparam != 0);
+            app->monitors.schedule(false);
             if (app->tray) {
                 NOTIFYICONDATAW icon{sizeof(icon)};
                 icon.hWnd = window;
@@ -1648,6 +1732,31 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
                     widget->render();
             return 0;
         }
+        if ((message == WM_DEVICECHANGE && wparam == DBT_DEVNODES_CHANGED) ||
+            (message == WM_POWERBROADCAST && wparam == PBT_APMRESUMEAUTOMATIC)) {
+            app->monitors.schedule(true);
+            return TRUE;
+        }
+        if (message == WM_COPYDATA && !app->test && lparam) {
+            auto command = studio::monitors::decode(*reinterpret_cast<const COPYDATASTRUCT*>(lparam));
+            return command && app->monitors.enqueue(std::move(*command));
+        }
+        if (message == studio::monitors::shell_change) {
+            studio::FolderWatch::receive(wparam, lparam);
+            app->monitors.schedule(false);
+            return 0;
+        }
+        if (message == studio::monitors::item_moved) {
+            MSG queued{};
+            while (PeekMessageW(&queued, window, message, message, PM_REMOVE)) {}
+            app->monitors.schedule(false, true);
+            return 0;
+        }
+        if (message == WM_TIMER && wparam == studio::monitors::reconcile_timer) {
+            KillTimer(window, studio::monitors::reconcile_timer);
+            app->reload();
+            return 0;
+        }
         if (message == studio::reload_message || (message == WM_TIMER && wparam == 4)) {
             app->reload();
             return 0;
@@ -1659,6 +1768,7 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
         }
         if (message == app->taskbar_created && !app->test) {
             app->set_desktop(desktop_host());
+            app->monitors.schedule(true);
             app->add_tray();
             app->reload();
             return 0;
@@ -1684,6 +1794,8 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
             return 0;
         }
         if (message == WM_SETTINGCHANGE || message == WM_DISPLAYCHANGE) {
+            if (message == WM_DISPLAYCHANGE || wparam == SPI_SETWORKAREA)
+                app->monitors.schedule(true);
             // One bounded retry if the host thread did not accept the event hook.
             if (message == WM_DISPLAYCHANGE && app->desktop && !app->desktop_hook)
                 SetTimer(window, desktop_settle_timer, 350, nullptr);
@@ -1757,6 +1869,48 @@ int test_space_order(App& app) {
     second.advance(2.);
     if (!above(0) || first.frame.progress != 1 || second.frame.progress != 0)
         return 127;
+    return 0;
+}
+
+int test_monitor_windows(App& app) {
+    using namespace studio::monitors;
+    Screen laptop{L"main", L"Main", 1, true, {}, 144};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &laptop.work, 0);
+    Profile a{{L"side", L"Test", 2, false, {0, 0, 1920, 1080}}, {},
+              {{L"1", L"Item", L"", {660, 540}, {90, 90}}}, true};
+    auto b = a;
+    b.source = {L"v", L"Vertical", 3, false, {0, 0, 1080, 1920}};
+    Settings options;
+    options.enabled = true;
+    app.spaces = temporary_spaces(options, State{{a, b}}, laptop, {});
+    app.monitors.parked.emplace_back();
+    app.spaces.front().items.front().path = studio::space_folder(app.monitors.parked.back()).wstring();
+    app.reload();
+    if (app.widgets.size() != 2)
+        return 140;
+    app.widgets.front()->frame.selected.set(0, true);
+    if (!app.widgets.front()->selected_paths().empty())
+        return 144;
+    app.widgets.front()->frame.selected.reset();
+    for (auto& item : app.widgets) {
+        auto& w = *item;
+        const auto limit = studio::Diameters::for_space(w.space).limit();
+        if (!desktop_alpha(w) || w.closed_px != std::min(limit, 180) ||
+            w.open_px != std::min(limit, 1200) || IsRectEmpty(&w.frame.caption) ||
+            w.frame.caption.top <= w.frame.side / 2 || w.space.duration != 450)
+            return 141;
+        w.enter({w.frame.side / 2, w.frame.side / 2});
+        w.advance(.449);
+        if (w.frame.progress >= 1)
+            return 142;
+        w.advance(.001);
+        const POINT center = w.to_screen({w.frame.side / 2, w.frame.side / 2});
+        if (w.frame.progress != 1 || !PtInRect(&laptop.work, center) ||
+            SendMessageW(w.window, WM_NCHITTEST, 0, MAKELPARAM(center.x, center.y)) != HTCLIENT)
+            return 143;
+        w.collapse();
+        w.advance(1.);
+    }
     return 0;
 }
 
@@ -1834,6 +1988,8 @@ int test_desktop(HINSTANCE instance) {
         if (!desktop_alpha(*widget) || widget->frames < 3 || widget->timer)
             return 44;
     }
+    if (int result = test_monitor_windows(app))
+        return result;
     return test_space_order(app);
 }
 
@@ -2422,7 +2578,9 @@ int test_runtime(HINSTANCE instance) {
         return result;
     if (int result = test_desktop_origin(app))
         return result;
-    return test_resolution_change(app);
+    if (int result = test_resolution_change(app))
+        return result;
+    return test_monitor_windows(app);
 }
 
 unsigned long long filetime_value(const FILETIME& time) {
