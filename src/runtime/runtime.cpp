@@ -33,8 +33,8 @@
 
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr UINT_PTR animation_timer = 1, leave_timer = 2;
-constexpr UINT tray_message = WM_APP + 20;
+constexpr UINT_PTR animation_timer = 1, leave_timer = 2, desktop_settle_timer = 5;
+constexpr UINT tray_message = WM_APP + 20, desktop_moved = WM_APP + 21;
 constexpr wchar_t widget_class[] = L"WidgetStudio.Runtime.Drop";
 constexpr wchar_t test_control_class[] = L"WidgetStudio.Runtime.TestControl";
 constexpr UINT menu_studio = 1, menu_exit = 2, menu_paste = 3, menu_folder = 4, menu_link = 5,
@@ -66,12 +66,50 @@ HWND desktop_host() {
     return search.host;
 }
 
+// Preserve the monitor-local offset while Windows changes the virtual screen.
+// The profile continues to store the original absolute screen coordinates.
+struct DisplayAnchor {
+    MONITORINFOEXW initial{sizeof(MONITORINFOEXW)};
+
+    void capture(POINT center) {
+        initial = {sizeof(MONITORINFOEXW)};
+        GetMonitorInfoW(MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST), &initial);
+    }
+    HMONITOR current() const {
+        if (initial.dwFlags & MONITORINFOF_PRIMARY)
+            return MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+        struct Search {
+            const wchar_t* name;
+            HMONITOR found = nullptr;
+        } search{initial.szDevice};
+        EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR handle, HDC, LPRECT, LPARAM data) -> BOOL {
+            auto& target = *reinterpret_cast<Search*>(data);
+            MONITORINFOEXW info{sizeof(info)};
+            if (GetMonitorInfoW(handle, &info) && !wcscmp(target.name, info.szDevice)) {
+                target.found = handle;
+                return FALSE;
+            }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&search));
+        return search.found;
+    }
+    POINT translate(POINT center, RECT bounds) const {
+        auto axis = [](LONG value, LONG origin, LONG start, LONG end) {
+            const auto offset = static_cast<long long>(value) - origin;
+            return start + static_cast<LONG>(std::clamp<long long>(offset, 0, end - start - 1));
+        };
+        return {axis(center.x, initial.rcMonitor.left, bounds.left, bounds.right),
+                axis(center.y, initial.rcMonitor.top, bounds.top, bounds.bottom)};
+    }
+};
+
 struct Widget {
     App& app;
     studio::Space space;
     size_t index;
     bool automatic;
     POINT saved_center; // A fitted or snapped center can differ from the stored coordinates.
+    DisplayAnchor display;
     bool matches(const studio::Space& value) const;
     HWND window = nullptr;
 
@@ -124,6 +162,8 @@ struct Widget {
     ~Widget();
     bool create();
     void place();
+    void reflow();
+    void place_on(const studio::Diameters& monitor, POINT requested);
     void render();
     int enter(POINT point, bool click = false);
     void collapse();
@@ -147,6 +187,11 @@ struct App {
     bool test;
     HWND control = nullptr;
     HWND desktop = nullptr;
+    HWINEVENTHOOK desktop_hook = nullptr;
+    // Out-of-context events run on the installing runtime thread.
+    inline static thread_local App* observer = nullptr;
+    void set_desktop(HWND host);
+    void realign_children();
     studio::Renderer renderer;
     studio::FileTooltip tooltip;
     studio::Spaces spaces; // Input fixture for the hidden test host.
@@ -170,6 +215,7 @@ struct App {
     unsigned writes = 0;
     explicit App(HINSTANCE value, bool testing) : instance(value), test(testing) {}
     ~App() {
+        set_desktop(nullptr);
         widgets.clear();
         if (tray) {
             NOTIFYICONDATAW icon{sizeof(icon)};
@@ -189,9 +235,12 @@ struct App {
 
 Widget::Widget(App& owner, studio::Space value, size_t position)
     : app(owner), space(std::move(value)), index(position), automatic(space.x == -1 && space.y == -1),
-      saved_center{space.x, space.y} {}
+      saved_center{space.x, space.y} {
+    if (!automatic)
+        display.capture(saved_center);
+}
 bool Widget::matches(const studio::Space& value) const {
-    if (!automatic && !space.snap_to_grid && !space.title_below)
+    if (space.x == saved_center.x && space.y == saved_center.y)
         return space == value;
     if (value.x != saved_center.x || value.y != saved_center.y)
         return false;
@@ -226,7 +275,7 @@ bool Widget::create() {
     // including the gaps between glyphs. DirectComposition supplies pixel alpha.
     if (app.desktop && !SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA))
         return false;
-    place();
+    reflow();
     if (!app.test) {
         if (studio::ensure_folder(space)) {
             watch.watch(window, space);
@@ -252,19 +301,33 @@ bool Widget::create() {
     return true;
 }
 void Widget::place() {
+    place_on(studio::Diameters::for_space(space), {space.x, space.y});
+}
+void Widget::reflow() {
+    if (moving) {
+        place();
+        return;
+    }
+    const auto monitor = automatic ? MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY) : display.current();
+    if (!monitor) {
+        place(); // Keep the existing fallback for a disconnected monitor.
+        return;
+    }
+    const auto metrics = studio::Diameters::for_monitor(monitor);
+    place_on(metrics, automatic ? saved_center : display.translate(saved_center, metrics.bounds));
+}
+void Widget::place_on(const studio::Diameters& monitor, POINT requested) {
     app.tooltip.dismiss(window);
-    RECT work{};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    if (space.x == -1 && space.y == -1) {
+    if (automatic && requested.x == -1 && requested.y == -1 && !moving) {
+        const RECT work = monitor.work;
         const int offset = static_cast<int>(index), count = static_cast<int>(app.space_count);
         const int cols = count <= 3 ? count : static_cast<int>(std::ceil(std::sqrt(count * 1.6)));
         const int rows = (count + cols - 1) / cols;
         const int width = work.right - work.left, height = work.bottom - work.top;
         const int dx = std::min(280, width / cols), dy = std::min(230, height / rows);
-        space.x = work.left + (width + (2 * (offset % cols) + 1 - cols) * dx) / 2;
-        space.y = work.top + (height + (2 * (offset / cols) + 1 - rows) * dy) / 2;
+        requested.x = work.left + (width + (2 * (offset % cols) + 1 - cols) * dx) / 2;
+        requested.y = work.top + (height + (2 * (offset / cols) + 1 - rows) * dy) / 2;
     }
-    const auto monitor = studio::Diameters::for_space(space);
     const int old_side = frame.side;
     open_px = monitor.pixels(space.expanded_size);
     monitor_scale = monitor.dpi / 96.f;
@@ -276,7 +339,7 @@ void Widget::place() {
     rest_frame = studio::Frame{frame.side};
     studio::set_diameters(rest_frame, static_cast<float>(closed_px), static_cast<float>(open_px), &space,
                           monitor_scale);
-    auto rest = studio::fit_center(rest_frame, work_area, {space.x, space.y});
+    auto rest = studio::fit_center(rest_frame, work_area, requested);
     if (space.snap_to_grid && !moving)
         rest = studio::snap_center(rest_frame, work_area, rest, app.grid_for(work_area, monitor.dpi));
     space.x = rest.x;
@@ -687,8 +750,10 @@ void Widget::save_position() {
     if (app.persist(*this, [=](studio::Space& value) {
             value.x = x;
             value.y = y;
-        }))
+        })) {
         saved_center = {x, y};
+        display.capture(saved_center);
+    }
 }
 studio::shell::Paths Widget::selected_paths() const {
     studio::shell::Paths paths;
@@ -971,6 +1036,7 @@ bool Widget::toggle_grid() {
     });
     if (saved) {
         saved_center = {space.x, space.y};
+        display.capture(saved_center);
         automatic = false;
     } else {
         space.snap_to_grid = !space.snap_to_grid;
@@ -1329,13 +1395,15 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
         }
         return 0;
     case WM_DPICHANGED:
+    case WM_DPICHANGED_AFTERPARENT:
         app.grids.clear();
-        place();
+        reflow();
         render();
         return 0;
     case WM_DISPLAYCHANGE:
+        app.grids.clear();
+        reflow();
         pacer.refresh();
-        place();
         app.renderer.reset_background();
         render();
         return 0;
@@ -1363,6 +1431,47 @@ LRESULT Widget::message(UINT message, WPARAM wparam, LPARAM lparam) {
     return DefWindowProcW(window, message, wparam, lparam);
 }
 
+void App::set_desktop(HWND host) {
+    if (desktop_hook) {
+        UnhookWinEvent(desktop_hook);
+        desktop_hook = nullptr;
+        observer = nullptr;
+    }
+    desktop = host;
+    if (!host)
+        return;
+    const DWORD thread = GetWindowThreadProcessId(host, nullptr);
+    if (!thread)
+        return;
+    desktop_hook = SetWinEventHook(
+        EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr,
+        [](HWINEVENTHOOK hook, DWORD, HWND hwnd, LONG object, LONG child, DWORD, DWORD) {
+            if (observer && hook == observer->desktop_hook && hwnd == observer->desktop &&
+                object == OBJID_WINDOW && child == CHILDID_SELF)
+                PostMessageW(observer->control, desktop_moved, 0, reinterpret_cast<LPARAM>(hwnd));
+        },
+        0, thread, WINEVENT_OUTOFCONTEXT);
+    if (desktop_hook)
+        observer = this;
+}
+
+void App::realign_children() {
+    // Explorer can move its virtual desktop after WM_DISPLAYCHANGE. Only the
+    // parent-relative offsets changed. Preserve the layers, animation and z-order.
+    POINT origin{};
+    if (!desktop || !ClientToScreen(desktop, &origin))
+        return;
+    for (const auto& w : widgets) {
+        POINT actual{};
+        if (GetParent(w->window) != desktop || !ClientToScreen(w->window, &actual))
+            continue;
+        const POINT target = w->composed ? w->host_corner : POINT{w->frame.backdrop.left, w->frame.backdrop.top};
+        if (actual.x != target.x || actual.y != target.y)
+            SetWindowPos(w->window, nullptr, target.x - origin.x, target.y - origin.y, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
 bool App::initialize() {
     WNDCLASSEXW type{sizeof(type)};
     const wchar_t* control_class = test ? test_control_class : studio::runtime_class;
@@ -1384,7 +1493,7 @@ bool App::initialize() {
     if (!control)
         return false;
     if (!test) {
-        desktop = desktop_host();
+        set_desktop(desktop_host());
         add_tray();
     }
     reload();
@@ -1451,10 +1560,8 @@ void App::reload() {
                 const bool reflow =
                     current->automatic && (current->index != i || previous_count != space_count);
                 current->index = i;
-                if (reflow) {
-                    current->space.x = current->space.y = -1;
-                    current->place();
-                }
+                if (reflow)
+                    current->reflow();
                 if (reflow || (previous_size != desktop_size && value.icon_mode == studio::IconMode::Desktop))
                     current->render();
                 widgets.push_back(std::move(current));
@@ -1462,13 +1569,19 @@ void App::reload() {
             }
         }
         auto widget = std::make_unique<Widget>(*this, test ? studio::Space(value) : std::move(value), i);
+        if (found != by_id.end()) {
+            const auto& prior = old[found->second];
+            if (prior && prior->saved_center.x == widget->saved_center.x &&
+                prior->saved_center.y == widget->saved_center.y)
+                widget->display = prior->display;
+        }
         if (!widget->create()) {
             if (!desktop || test)
                 continue;
             widgets.clear();
             widget.reset();
             old.clear();
-            desktop = nullptr;
+            set_desktop(nullptr);
             reloading = false;
             reload();
             return;
@@ -1545,7 +1658,7 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
             return 0;
         }
         if (message == app->taskbar_created && !app->test) {
-            app->desktop = desktop_host();
+            app->set_desktop(desktop_host());
             app->add_tray();
             app->reload();
             return 0;
@@ -1560,13 +1673,26 @@ LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam, LPARAM l
             }
             return 0;
         }
+        if (message == WM_TIMER && wparam == desktop_settle_timer) {
+            KillTimer(window, desktop_settle_timer);
+            app->realign_children();
+            return 0;
+        }
+        if (message == desktop_moved) {
+            if (reinterpret_cast<HWND>(lparam) == app->desktop)
+                app->realign_children();
+            return 0;
+        }
         if (message == WM_SETTINGCHANGE || message == WM_DISPLAYCHANGE) {
+            // One bounded retry if the host thread did not accept the event hook.
+            if (message == WM_DISPLAYCHANGE && app->desktop && !app->desktop_hook)
+                SetTimer(window, desktop_settle_timer, 350, nullptr);
             app->grids.clear();
             app->renderer.reset_background();
             for (const auto& widget : app->widgets) {
+                widget->reflow();
                 if (message == WM_DISPLAYCHANGE)
                     widget->pacer.refresh();
-                widget->place();
                 widget->render();
             }
             return 0;
@@ -1638,8 +1764,8 @@ int test_desktop(HINSTANCE instance) {
     App app(instance, true);
     if (!app.initialize())
         return 40;
-    app.desktop = desktop_host();
-    if (!app.desktop)
+    app.set_desktop(desktop_host());
+    if (!app.desktop || !app.desktop_hook)
         return 41;
     app.spaces = studio::defaults();
     auto& aligned = app.spaces.front();
@@ -1678,6 +1804,11 @@ int test_desktop(HINSTANCE instance) {
             !desktop_alpha(*app.widgets.front()) || IsRectEmpty(&app.widgets.front()->frame.caption))
             return 49;
     }
+    // Displace only our hidden child windows. Never move Explorer itself.
+    for (const auto& w : app.widgets)
+        if (!SetWindowPos(w->window, nullptr, -100, -100, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
+            return 51;
+    SendMessageW(app.control, desktop_moved, 0, reinterpret_cast<LPARAM>(app.desktop));
     for (auto& widget : app.widgets) {
         RECT r{};
         if (IsWindowVisible(widget->window) || GetParent(widget->window) != app.desktop ||
@@ -1706,6 +1837,89 @@ int test_desktop(HINSTANCE instance) {
     return test_space_order(app);
 }
 
+// Use the hidden test host in place of Explorer. A display to the left and
+// above the primary disappears after the runtime receives WM_DISPLAYCHANGE.
+int test_desktop_origin(App& app) {
+    if (app.desktop != app.control || app.widgets.size() != 2)
+        return 128;
+    const auto writes = app.writes;
+    const auto move_host = [&](int x, int y) {
+        return SetWindowPos(app.control, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    };
+    if (!move_host(-1920, -360))
+        return 129;
+    SendMessageW(app.control, WM_DISPLAYCHANGE, 32, 0);
+    auto& open = *app.widgets[0];
+    auto& closed = *app.widgets[1];
+    const auto aligned = [](const Widget& w) {
+        POINT p = w.to_client({w.frame.side / 2, w.frame.side / 2});
+        const POINT center = w.to_screen({w.frame.side / 2, w.frame.side / 2});
+        return ClientToScreen(w.window, &p) && p.x == center.x && p.y == center.y &&
+               SendMessageW(w.window, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y)) == HTCLIENT;
+    };
+    if (!aligned(open) || !aligned(closed))
+        return 130;
+    const RECT before_open = open.frame.backdrop, before_closed = closed.frame.backdrop;
+    const auto open_frames = open.frames, closed_frames = closed.frames;
+    if (!move_host(0, 0) || aligned(open) || aligned(closed))
+        return 131;
+    // Hidden windows do not always emit accessibility events automatically.
+    NotifyWinEvent(EVENT_OBJECT_LOCATIONCHANGE, app.control, OBJID_WINDOW, CHILDID_SELF);
+    const auto deadline = GetTickCount64() + 1000;
+    while ((!aligned(open) || !aligned(closed)) && GetTickCount64() < deadline) {
+        MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        MSG msg{};
+        while (PeekMessageW(&msg, app.control, WM_APP, 0xbfff, PM_REMOVE))
+            DispatchMessageW(&msg);
+    }
+    if (!aligned(open) || !aligned(closed))
+        return 132;
+    if (!EqualRect(&before_open, &open.frame.backdrop) || !EqualRect(&before_closed, &closed.frame.backdrop) ||
+        GetWindow(open.window, GW_HWNDNEXT) != closed.window || app.writes != writes ||
+        open.frames != open_frames || closed.frames != closed_frames)
+        return 133;
+    return 0;
+}
+
+int test_resolution_change(App& app) {
+    const auto writes = app.writes;
+    const HWND open = app.widgets[0]->window, closed = app.widgets[1]->window;
+    const RECT original_open = app.widgets[0]->frame.backdrop, original_closed = app.widgets[1]->frame.backdrop;
+    // Keep an expanded window and its locked neighbor alive through repeated
+    // resolution, DPI and work-area changes, including an unchanged Studio Apply.
+    for (UINT dpi : {144u, 96u, 192u}) {
+        const studio::Diameters smaller{{0, 24, 480, 344}, dpi};
+        for (size_t i = 0; i < app.widgets.size(); ++i) {
+            auto& w = *app.widgets[i];
+            w.place_on(smaller, w.saved_center);
+            w.render();
+            POINT center = w.to_client({w.frame.side / 2, w.frame.side / 2});
+            if (!ClientToScreen(w.window, &center) || !PtInRect(&smaller.work, center) ||
+                w.open_px != smaller.limit() || w.monitor_scale != dpi / 96.f ||
+                SendMessageW(w.window, WM_NCHITTEST, 0, MAKELPARAM(center.x, center.y)) != HTCLIENT ||
+                !w.matches(app.spaces[i]))
+                return 134;
+        }
+        app.reload();
+        if (app.widgets.size() != 2 || app.widgets[0]->window != open || app.widgets[1]->window != closed)
+            return 135;
+        SendMessageW(app.control, WM_DISPLAYCHANGE, 32, 0);
+        SendMessageW(closed, WM_DPICHANGED_AFTERPARENT, 0, 0);
+        SendMessageW(app.control, WM_SETTINGCHANGE, SPI_SETWORKAREA, 0);
+        if (!EqualRect(&original_open, &app.widgets[0]->frame.backdrop) ||
+            !EqualRect(&original_closed, &app.widgets[1]->frame.backdrop) ||
+            app.widgets[0]->frame.progress != 1 || app.widgets[1]->frame.progress != 0 || app.writes != writes)
+            return 136;
+    }
+    DisplayAnchor left;
+    left.initial.rcMonitor = {-1920, -180, 0, 900};
+    const auto translated = left.translate({-1720, 40}, {-1280, 0, 0, 720});
+    const auto at_edge = left.translate({-1, 720}, {-1280, 0, 0, 720});
+    if (translated.x != -1080 || translated.y != 220 || at_edge.x != -1 || at_edge.y != 719)
+        return 137;
+    return 0;
+}
+
 int test_runtime(HINSTANCE instance) {
     App app(instance, true);
     studio::Space space;
@@ -1714,6 +1928,13 @@ int test_runtime(HINSTANCE instance) {
     app.spaces = {space, space};
     if (!app.initialize() || app.widgets.size() != 2 || app.tray || app.desktop)
         return 1;
+    const auto auto_layout = app.widgets[0]->frame.backdrop;
+    app.widgets[0]->place_on({{0, 0, 640, 480}, 96}, {-1, -1});
+    if (app.widgets[0]->space.x != 180 || app.widgets[0]->space.y != 240)
+        return 138;
+    SendMessageW(app.control, WM_DISPLAYCHANGE, 32, 0);
+    if (!EqualRect(&auto_layout, &app.widgets[0]->frame.backdrop))
+        return 139;
     Widget& widget = *app.widgets[0];
     Widget& other = *app.widgets[1];
     for (HWND window : {app.control, widget.window, other.window})
@@ -2088,7 +2309,7 @@ int test_runtime(HINSTANCE instance) {
     other.advance(2.0);
     if (other.timer || other.frames != nebula_frames || other.frame.nebula_time != nebula_time)
         return 103;
-    app.desktop = app.control;
+    app.set_desktop(app.control);
     // Two Explorer siblings at the top edge, one closing while the other opens.
     {
         studio::Space eclipse;
@@ -2197,7 +2418,11 @@ int test_runtime(HINSTANCE instance) {
     app.reload();
     if (!app.widgets.empty() || app.renderer.cache_stats().layers)
         return 84;
-    return test_space_order(app);
+    if (int result = test_space_order(app))
+        return result;
+    if (int result = test_desktop_origin(app))
+        return result;
+    return test_resolution_change(app);
 }
 
 unsigned long long filetime_value(const FILETIME& time) {
