@@ -239,16 +239,21 @@ void observe(State& state, std::span<const Screen> devices, std::span<const Entr
         const bool stable = !lost && (screen == devices.end() ||
             (EqualRect(&p.active_work, &screen->work) && p.active_dpi == screen->dpi));
         std::erase_if(p.entries, [&](Entry& entry) {
+            // A parked entry is reconciled against its own directory, outside Explorer.
+            if (!entry.slot.empty()) {
+                retained.insert(entry.id);
+                return false;
+            }
             auto found = current.find(entry.id);
             if (found == current.end())
-                return true;
+                return p.deployment.empty() || entry.widget;
             const auto& actual = *found->second;
             entry.name = actual.name;
             entry.path = actual.path;
             if (lost)
                 entry.placed = false;
             const bool moved = actual.point.x != entry.observed.x || actual.point.y != entry.observed.y;
-            if (stable && explicit_move && moved) {
+            if (stable && explicit_move && moved && p.deployment.empty()) {
                 if (screen == devices.end() || !PtInRect(&screen->work, actual.point))
                     return true;
                 entry.point = {p.source.work.left + MulDiv(actual.point.x - screen->work.left, p.source.dpi, screen->dpi),

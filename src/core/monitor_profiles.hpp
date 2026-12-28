@@ -12,6 +12,7 @@ struct Screen {
     UINT dpi = 96;
     RECT bounds{};
 };
+enum class Action { Restore, Once, Add, Prefer };
 struct Entry {
     std::wstring id, name, path;
     POINT point{};
@@ -19,6 +20,7 @@ struct Entry {
     bool widget = false;
     POINT observed{};
     bool placed = false;
+    std::wstring slot, original; // Stable journal key and desktop path across file replacements.
 };
 struct Profile {
     Screen source;
@@ -27,6 +29,8 @@ struct Profile {
     bool pending = false;
     RECT active_work{};
     UINT active_dpi = 96;
+    std::wstring deployment;
+    Action operation = Action::Restore;
 };
 struct State {
     std::vector<Profile> profiles;
@@ -46,9 +50,9 @@ inline auto state_path() { return config_path().parent_path() / L"monitor-layout
 bool load_settings(Settings& out, const std::filesystem::path& file = settings_path());
 bool save_settings(const Settings&, const std::filesystem::path& file = settings_path());
 bool load_state(State& out, const std::filesystem::path& file = state_path());
-bool save_state(const State&, const std::filesystem::path& file = state_path());
+bool save_state(const State&, const std::filesystem::path& file = state_path(),
+                std::vector<unsigned char>* last_write = nullptr);
 std::wstring profile_name(const Settings&, const Profile&);
-enum class Action { Restore, Once, Add, Prefer };
 bool request(Action, const std::wstring& profile = {}, const std::wstring& target = {});
 inline constexpr ULONG_PTR command_tag = 0x4D4F4E31;
 enum class Fit { Full, Partial, Insufficient };

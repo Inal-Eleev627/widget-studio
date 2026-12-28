@@ -1,4 +1,4 @@
-﻿#include "core/monitor_profiles.hpp"
+#include "core/monitor_profiles.hpp"
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -115,6 +115,31 @@ void encode(Codec& codec, State& state) {
             codec.boolean(entry.widget); codec.point(entry.observed); codec.boolean(entry.placed);
         });
     });
+    // Legacy snapshots end after profiles. Keep their exact format when no transfer is pending.
+    if (codec.reading && codec.position == codec.data.size()) return;
+    if (!codec.reading) {
+        bool journal = false;
+        for (const auto& p : state.profiles) {
+            journal |= !p.deployment.empty();
+            for (const auto& e : p.entries) journal |= !e.slot.empty();
+        }
+        if (!journal) return;
+    }
+    std::set<std::wstring> slots;
+    for (auto& p : state.profiles) {
+        codec.string(p.deployment);
+        codec.integer(p.operation);
+        if (p.operation < Action::Restore || p.operation > Action::Prefer) throw Invalid{};
+        for (auto& e : p.entries) {
+            codec.string(e.slot);
+            if (e.slot.empty()) continue;
+            nonempty_unique(slots, e.slot);
+            codec.string(e.original);
+            if (e.widget || e.original.empty() || e.path.empty() || !e.id.starts_with(L"file:") ||
+                e.slot.size() != 36 || e.slot.find_first_not_of(L"0123456789abcdef-") != e.slot.npos)
+                throw Invalid{};
+        }
+    }
 }
 std::uint32_t checksum(const std::vector<unsigned char>& bytes, std::size_t start) {
     std::uint32_t value = 2166136261u;
@@ -181,23 +206,34 @@ bool atomic_write(const std::filesystem::path& file, const std::vector<unsigned 
     DeleteFileW(temporary.c_str());
     return false;
 }
-template<class T> bool save(const T& input, const std::filesystem::path& file, std::uint32_t magic) {
+template<class T> bool save(const T& input, const std::filesystem::path& file, std::uint32_t magic,
+                            std::vector<unsigned char>* last_write = nullptr) {
     try {
         Codec payload;
         T copy = input;
         encode(payload, copy);
         if (payload.data.size() > maximum_bytes - 16) return false;
+        if (last_write && payload.data == *last_write && GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return true;
         Codec output;
         std::uint32_t version = 1, length = static_cast<std::uint32_t>(payload.data.size());
         auto digest = checksum(payload.data, 0);
         output.number(magic); output.number(version); output.number(length); output.number(digest);
         output.data.insert(output.data.end(), payload.data.begin(), payload.data.end());
-        return atomic_write(file, output.data);
+        if (!atomic_write(file, output.data)) return false;
+        if (last_write) {
+            // Keep the equality check exact, with a bounded resident cache.
+            if (payload.data.capacity() <= 1024 * 1024) *last_write = std::move(payload.data);
+            else last_write->clear();
+        }
+        return true;
     } catch (...) { return false; }
 }
 } // namespace
 bool load_settings(Settings& out, const std::filesystem::path& file) { return load(out, file, settings_magic); }
 bool save_settings(const Settings& settings, const std::filesystem::path& file) { return save(settings, file, settings_magic); }
 bool load_state(State& out, const std::filesystem::path& file) { return load(out, file, state_magic); }
-bool save_state(const State& state, const std::filesystem::path& file) { return save(state, file, state_magic); }
+bool save_state(const State& state, const std::filesystem::path& file, std::vector<unsigned char>* last_write) {
+    return save(state, file, state_magic, last_write);
+}
 } // namespace studio::monitors
