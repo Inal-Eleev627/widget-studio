@@ -12,8 +12,15 @@ work area. New spaces take 450 ms to expand.
 
 Use the Drop menu to deploy to another display once or link it to the
 profile. Review adjusted positions for a partial fit. Windows auto-arrange
-can prevent exact restoration. When Explorer cannot hide individual icons,
-they also stay visible on the desktop. Files retain their original paths.
+can prevent exact restoration.
+
+Temporary Drops move files, folders and shortcuts into MonitorStorage on the
+same volume. Paths change temporarily. Shared desktop changes affect all users.
+System icons and inaccessible objects stay in place. Restoring the profile,
+disabling temporary Drops or quitting normally returns the files. A conflict
+keeps both objects. Free the name or close the file, then retry from Monitors.
+After a crash restart Widget Runtime. Keep monitor-layout.bin and MonitorStorage
+until recovery finishes.
 
 Choose a style
 

@@ -12,7 +12,7 @@ Group files, folders, and shortcuts into **spaces** on your Windows desktop. Hov
 
 With the extra displays connected, press **Ctrl+M** in Studio. Enable **Remember monitor layouts**, click **Apply**, then **Refresh**. Check the profiles before disconnecting a display.
 
-Each disconnected profile opens as a temporary Drop on the right, with a landscape or portrait outline and a caption below. Use its context menu to deploy the profile to another display once or link that display for future use. Studio previews compatibility and asks before applying adjusted positions. On Windows configurations that prevent hiding individual icons, the original desktop icons remain visible. Auto-arrange may prevent exact restoration.
+Each disconnected profile opens as a temporary Drop on the right, with a landscape or portrait outline and a caption below. Use its context menu to deploy the profile to another display once or link that display for future use. Studio previews compatibility and asks before applying adjusted positions. Temporary Drops move desktop files, folders and shortcut files into individual `MonitorStorage` directories on the same volume. Paths change temporarily, including shared desktop paths for other users. Virtual icons and unavailable items stay in place. Studio journals transfers in `monitor-layout.bin` before moving anything. Keep both the journal and storage until restoration succeeds. Close locked files or resolve name conflicts and retry from **Monitors**. Auto-arrange may prevent exact restoration.
 
 ## Quick start
 
