@@ -74,7 +74,7 @@ if(CMAKE_GENERATOR MATCHES "Visual Studio")
     if(BUILD_TESTING)
         set_property(TARGET numeric_value_tests drop_motion_tests drop_layout_tests drop_render_tests spaces_tests
                      shape_tests title_style_tests shell_ops_tests windows_graphics_smoke app_icon_tests
-                     startup_tests startup_runtime startup_runtime_073 frame_pacer_tests conversion_tests explorer_menu_tests file_tooltip_tests
+                     startup_tests startup_runtime startup_runtime_073 autostart_tests frame_pacer_tests conversion_tests explorer_menu_tests file_tooltip_tests
                      PROPERTY FOLDER "04 Tests")
         foreach(mode Continuous Experimental Nightly NightlyMemoryCheck)
             if(TARGET ${mode})

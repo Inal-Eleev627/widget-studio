@@ -1,5 +1,6 @@
 #include "core/spaces.hpp"
 #include "core/desktop_folder.hpp"
+#include "platform/autostart.hpp"
 #include "platform/explorer_menu.hpp"
 #include "startup.hpp"
 #include "platform/app_icon.hpp"
@@ -52,6 +53,7 @@ enum Action {
     Apply,
     Help,
     Monitors,
+    StartWithWindows,
     Russian,
     English,
     Closed,
@@ -282,6 +284,8 @@ struct Editor {
     int space_offset = 0;
     std::wstring status;
     bool isolated = false;
+    studio::Autostart autostart{HKEY_CURRENT_USER, {}};
+    bool start_with_windows = true;
     studio::FolderWatch folder_watch;
     studio::drop::Motion preview;
     studio::FramePacer pacer;
@@ -335,8 +339,12 @@ struct Editor {
         preview.set_expanded(true);
         (void)preview.advance(studio::drop::Motion::Seconds(2));
         wchar_t path[MAX_PATH]{};
-        GetModuleFileNameW(nullptr, path, MAX_PATH);
-        const auto asset = std::filesystem::path(path).parent_path() / L"assets" / L"lake.png";
+        const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+        if (!length || length >= MAX_PATH)
+            return;
+        const auto folder = std::filesystem::path(path).parent_path();
+        autostart.runtime = folder / L"WidgetRuntime.exe";
+        const auto asset = folder / L"assets" / L"lake.png";
         auto image = std::make_unique<Bitmap>(asset.c_str());
         if (image->GetLastStatus() == Ok)
             landscape = std::move(image);
@@ -546,6 +554,14 @@ struct Editor {
         shape(g, r, primary ? blue : color(0x343a47), 11, primary ? color(0x8dd3fc) : color(0x454c59));
         text(g, label, r, 21, primary ? color(0x09131e) : ink, primary, StringAlignmentCenter);
         hit(r, id);
+    }
+    void toggle(Graphics& g, float x, float y, const wchar_t* label, bool active, int id) {
+        text(g, label, {x, y + 3, 312, 44}, 20, ink, false,
+             id == StartWithWindows ? StringAlignmentFar : StringAlignmentNear);
+        shape(g, {x + 317, y + 9, 60, 32}, active ? blue : color(0x515866), 16);
+        SolidBrush knob(ink);
+        g.FillEllipse(&knob, x + (active ? 352.f : 322.f), y + 15, 20.f, 20.f);
+        hit({x, y, 380, 50}, id);
     }
     void eye(Graphics& g, float x, float y, bool visible) {
         Pen p(visible ? ink : muted, 2);
@@ -956,6 +972,7 @@ struct Editor {
         if (brand)
             g.DrawImage(brand.get(), RectF{25, 9, 30, 30});
         text(g, L"Widget Studio", {65, 0, 320, 47}, 20);
+        toggle(g, 830, -1, studio::ui::start_with_windows(), start_with_windows, StartWithWindows);
         button(g, {1230, 5, 218, 38}, studio::ui::english ? L"Monitors · Ctrl+M" : L"Мониторы · Ctrl+M", Monitors);
         text(g, L"—", {1478, 0, 64, 47}, 23, ink, false, StringAlignmentCenter);
         hit({1478, 0, 64, 47}, -1);
@@ -1081,23 +1098,16 @@ struct Editor {
                  {1270, 199, 377, 35}, 23, ink, true);
             slider(g, 270, studio::ui::duration(), std::to_wstring(s.duration) + studio::ui::ms(), Duration,
                    static_cast<float>(s.duration - 300) / 1300);
-            const auto toggle = [&](float y, const wchar_t* label, bool active, int id) {
-                text(g, label, {1270, y + 3, 312, 44}, 20, ink);
-                shape(g, {1587, y + 9, 60, 32}, active ? blue : color(0x515866), 16);
-                SolidBrush knob(ink);
-                g.FillEllipse(&knob, active ? 1622.f : 1592.f, y + 15, 20.f, 20.f);
-                hit({1270, y, 380, 50}, id);
-            };
-            toggle(363, studio::ui::open_on_click(), s.open_on_click, OpenOnClick);
+            toggle(g, 1270, 363, studio::ui::open_on_click(), s.open_on_click, OpenOnClick);
             text(g, s.open_on_click ? studio::ui::click_open_hint() : studio::ui::hover_open(),
                  {1270, 414, 377, 31}, 17, muted);
             text(g, s.open_on_click ? studio::ui::click_close_hint() :
                     s.cosmic() ? studio::ui::space_hover_close() : studio::ui::hover_close(),
                  {1270, 444, 377, 31}, 17, muted);
-            toggle(507, studio::ui::lock_position(), s.position_locked, LockPosition);
+            toggle(g, 1270, 507, studio::ui::lock_position(), s.position_locked, LockPosition);
             text(g, s.position_locked ? studio::ui::lock_hint() : studio::ui::move_hint(),
                  {1270, 556, 377, 31}, 17, muted);
-            toggle(606, studio::ui::snap_grid(), s.snap_to_grid, SnapGrid);
+            toggle(g, 1270, 606, studio::ui::snap_grid(), s.snap_to_grid, SnapGrid);
             text(g, studio::ui::grid_hint(), {1270, 657, 377, 33}, 17, muted);
             text(g, s.style == studio::SpaceStyle::Nova ? studio::ui::nova_motion_hint() :
                     s.style == studio::SpaceStyle::Eclipse ? studio::ui::eclipse_motion_hint() :
@@ -1395,7 +1405,7 @@ struct Editor {
             style_menu_open = false;
         finish_numeric();
         if (model.spaces.empty() && id > 0 && id != Add && id != Apply && id != Help && id != English &&
-            id != Russian && id != Monitors)
+            id != Russian && id != Monitors && id != StartWithWindows)
             return;
         if (!model.spaces.empty() && !model.current().supports_shape() &&
             (id == TabShape || id == ResetShape || id == InfinityShape ||
@@ -1484,6 +1494,12 @@ struct Editor {
             status.clear();
         } else
             switch (id) {
+            case StartWithWindows:
+                if (isolated || autostart.set(!start_with_windows))
+                    start_with_windows = !start_with_windows;
+                else
+                    status = studio::ui::autostart_error();
+                break;
             case Monitors:
                 if (!isolated) studio::MonitorPanel::show(window);
                 break;
@@ -1761,7 +1777,8 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             if (p.x > r.right - b)
                 return HTRIGHT;
         }
-        if (e->action_at(static_cast<float>(p.x) / e->sx, static_cast<float>(p.y) / e->sy) == Monitors)
+        const int action = e->action_at(static_cast<float>(p.x) / e->sx, static_cast<float>(p.y) / e->sy);
+        if (action == Monitors || action == StartWithWindows)
             return HTCLIENT;
         if (static_cast<float>(p.y) < 48 * e->sy && static_cast<float>(p.x) < 1478 * e->sx)
             return HTCAPTION;
@@ -2373,6 +2390,20 @@ bool tests(Editor& e) {
     ClientToScreen(e.window, &monitor_button);
     if (SendMessageW(e.window, WM_NCHITTEST, 0, MAKELPARAM(monitor_button.x, monitor_button.y)) != HTCLIENT)
         return false;
+    POINT toggle{static_cast<LONG>(1175 * e.sx), static_cast<LONG>(24 * e.sy)};
+    const auto click = MAKELPARAM(toggle.x, toggle.y);
+    ClientToScreen(e.window, &toggle);
+    if (!e.start_with_windows || e.action_at(1175, 24) != StartWithWindows ||
+        SendMessageW(e.window, WM_NCHITTEST, 0, MAKELPARAM(toggle.x, toggle.y)) != HTCLIENT)
+        return false;
+    SendMessageW(e.window, WM_LBUTTONDOWN, MK_LBUTTON, click);
+    if (e.start_with_windows || e.model.dirty)
+        return false;
+    e.model = Model({});
+    e.action(StartWithWindows);
+    if (!e.start_with_windows || e.model.dirty || !e.model.spaces.empty())
+        return false;
+    e.model = Model(studio::defaults());
     e.sizing = true;
     for (int i = 1; i <= 12; ++i)
         e.display(dc, 1200 + i * 20, 680 + i * 8);
@@ -2895,8 +2926,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
                     DestroyWindow(window);
                 } else {
                     startup.ready();
-                    if (option != L"--no-folder-menu" && !studio::install_explorer_menu())
-                        editor.status = studio::ui::folder_menu_error();
+                    if (option != L"--no-folder-menu") {
+                        if (!studio::install_explorer_menu())
+                            editor.status = studio::ui::folder_menu_error();
+                        const auto enabled = editor.autostart.initialize();
+                        editor.start_with_windows = enabled.value_or(false);
+                        if (!enabled)
+                            editor.status = studio::ui::autostart_error();
+                    }
                     editor.watch_current();
                     ShowWindow(window, show);
                     UpdateWindow(window);

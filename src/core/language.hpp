@@ -206,6 +206,8 @@ inline constexpr Text triangle{L"Треугольник", L"Triangle"};
 inline constexpr Text diamond{L"Ромб", L"Diamond"};
 inline constexpr Text pentagon{L"Пятиугольник", L"Pentagon"};
 inline constexpr Text hexagon{L"Шестиугольник", L"Hexagon"};
+inline constexpr Text start_with_windows{L"Запускать вместе с Windows", L"Start with Windows"};
+inline constexpr Text autostart_error{L"Не удалось настроить автозапуск", L"Could not configure Windows startup"};
 inline constexpr Text preference_error{L"Не удалось сохранить выбор языка",
                                        L"Could not save language preference"};
 inline constexpr Text help_body{

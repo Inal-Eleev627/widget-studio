@@ -17,6 +17,8 @@ Keep files, folders, and shortcuts in expandable **spaces** on your Windows desk
 
 You can close Studio after applying changes. **Widget Runtime** keeps the spaces on your desktop. Double-click its tray icon to reopen Studio. Choose **Exit widgets** to stop Runtime, or run `WidgetRuntime.exe` to start it again.
 
+**Start with Windows** is on by default. After you first open Studio, Windows starts Widget Runtime in the background when you sign in. The switch beside **Monitors** takes effect immediately for your account. If you move the application folder, open Studio from its new location to update the startup path.
+
 ![The editor shows saved spaces on the left, a desktop preview in the middle, and settings on the right](docs/media/studio.webp)
 
 ## Monitor profiles
@@ -158,7 +160,7 @@ On other volumes Studio uses directories such as `D:\WidgetStudio\Spaces\` and `
 
 **Update.** Extract the full ZIP into a separate directory and run the new `WidgetStudio.exe`. Studio prompts you about unsaved edits and switches running widgets to the new version. The two executables are unsigned.
 
-**Remove or downgrade.** Disable temporary spaces and apply the change. Verify that your files have returned, including those from disconnected monitors. Restore any converted folders you want back, then exit Studio and choose **Exit widgets** from the tray. Back up your settings and files before using an older version. Earlier builds may not understand a pending journal or large collections.
+**Remove or downgrade.** Turn off **Start with Windows**. Disable temporary spaces and apply the change. Verify that your files have returned, including those from disconnected monitors. Restore any converted folders you want back, then exit Studio and choose **Exit widgets** from the tray. Back up your settings and files before using an older version. Earlier builds may not understand a pending journal or large collections.
 
 To unregister the Explorer commands, run `.\WidgetStudio.exe --remove-folder-menu` from the application folder. The next normal launch registers the commands again.
 

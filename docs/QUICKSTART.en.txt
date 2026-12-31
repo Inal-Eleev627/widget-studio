@@ -1,5 +1,12 @@
 Widget Studio 0.8.1  /  Windows x64
 
+Start with Windows
+
+After you first open Studio, your widgets start in the background when
+you sign in to Windows. The Start with Windows switch beside Monitors
+takes effect immediately. If you move the application folder, open Studio
+from the new location to update the startup path.
+
 Monitor profiles
 
 Connect your displays and press Ctrl+M. Enable Remember monitor layouts,
