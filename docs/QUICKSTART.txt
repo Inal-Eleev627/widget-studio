@@ -1,4 +1,4 @@
-Widget Studio 0.8.1  /  Windows x64
+Widget Studio 0.8.2  /  Windows x64
 
 Автозапуск
 

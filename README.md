@@ -2,7 +2,7 @@
 
 Keep files, folders, and shortcuts in expandable **spaces** on your Windows desktop. Open a space by hovering or clicking. With monitor profiles enabled, you can unplug a display, keep working from a temporary space, and restore the layout when the display returns.
 
-[**Download Widget Studio 0.8.1 · Windows x64 ZIP**](https://github.com/Inal-Eleev627/widget-studio/releases/download/v0.8.1/WidgetStudio-0.8.1-x64.zip) · [Release notes and SHA-256](https://github.com/Inal-Eleev627/widget-studio/releases/tag/v0.8.1) · [English guide](docs/QUICKSTART.en.txt) · [Инструкция на русском](docs/QUICKSTART.txt)
+[**Download Widget Studio 0.8.2 · Windows x64 ZIP**](https://github.com/Inal-Eleev627/widget-studio/releases/download/v0.8.2/WidgetStudio-0.8.2-x64.zip) · [Release notes and SHA-256](https://github.com/Inal-Eleev627/widget-studio/releases/tag/v0.8.2) · [English guide](docs/QUICKSTART.en.txt) · [Инструкция на русском](docs/QUICKSTART.txt)
 
 ![The Design space expands under the pointer, reveals eight items, and collapses when the pointer leaves](docs/media/drop.gif)
 
